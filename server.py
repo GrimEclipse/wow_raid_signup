@@ -82,6 +82,10 @@ class Handler(SimpleHTTPRequestHandler):
             if path == "/api/signups":
                 token = str(body.get("token") or self.headers.get("X-Signup-Token") or "")
                 return self.send_json(store.upsert_signup(body, signup_token=token or None))
+            if path == "/api/admin/login":
+                return self.send_json(store.login_admin(self.admin_secret() or str(body.get("secret") or "")))
+            if path == "/api/admin/activity-day":
+                return self.send_json(store.upsert_activity_day(body, admin_secret=self.admin_secret()))
             if path == "/api/admin/auto-group":
                 return self.send_json(store.run_auto_group(admin_secret=self.admin_secret()))
             if path == "/api/admin/rotate-secret":
@@ -111,17 +115,22 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_DELETE(self) -> None:
         path = urlparse(self.path).path
-        match = re.fullmatch(r"/api/signups/([A-Za-z0-9_-]+)", path)
-        if not match:
-            return self.send_json({"error": "未知接口"}, HTTPStatus.NOT_FOUND)
+        signup_match = re.fullmatch(r"/api/signups/([A-Za-z0-9_-]+)", path)
+        day_match = re.fullmatch(r"/api/admin/activity-day/(\d{4}-\d{2}-\d{2})", path)
         query = parse_qs(urlparse(self.path).query)
-        token = (query.get("token") or [""])[0] or self.headers.get("X-Signup-Token") or ""
         try:
-            return self.send_json(store.delete_signup(match.group(1), signup_token=str(token)))
+            if signup_match:
+                token = (query.get("token") or [""])[0] or self.headers.get("X-Signup-Token") or ""
+                return self.send_json(store.delete_signup(signup_match.group(1), signup_token=str(token)))
+            if day_match:
+                return self.send_json(
+                    store.delete_activity_day(day_match.group(1), admin_secret=self.admin_secret())
+                )
         except store.AuthError as error:
             return self.send_json({"error": str(error)}, HTTPStatus.FORBIDDEN)
         except ValueError as error:
             return self.send_json({"error": str(error)}, HTTPStatus.BAD_REQUEST)
+        return self.send_json({"error": "未知接口"}, HTTPStatus.NOT_FOUND)
 
 
 def main() -> None:

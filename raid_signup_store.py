@@ -138,6 +138,55 @@ def verify_admin(secret: str) -> bool:
     return _hash_secret(_text(secret, 120)) == expected
 
 
+def login_admin(secret: str) -> Dict[str, Any]:
+    if not verify_admin(secret):
+        raise AuthError("管理员密钥无效。")
+    hint = (_load_raw().get("settings") or {}).get("adminSecretHint") or ""
+    return {"ok": True, "adminSecretHint": hint}
+
+
+def upsert_activity_day(payload: Dict[str, Any], *, admin_secret: str) -> Dict[str, Any]:
+    if not verify_admin(admin_secret):
+        raise AuthError("管理员密钥无效。")
+    day = _text(payload.get("date"), 10)
+    if len(day) != 10:
+        raise ValueError("请选择有效日期。")
+    state = _load_raw()
+    campaign = state.setdefault("campaign", _default_campaign())
+    days = list(campaign.get("activityDays") or [])
+    entry = {
+        "date": day,
+        "title": _text(payload.get("title"), 120) or "团本活动",
+        "startTime": _text(payload.get("startTime"), 20) or "19:30",
+        "notes": _text(payload.get("notes"), 500),
+    }
+    replaced = False
+    for index, row in enumerate(days):
+        if row.get("date") == day:
+            days[index] = entry
+            replaced = True
+            break
+    if not replaced:
+        days.append(entry)
+    campaign["activityDays"] = _normalise_activity_days(days)
+    campaign["month"] = day[:7]
+    _save_raw(state)
+    return load_document()
+
+
+def delete_activity_day(day: str, *, admin_secret: str) -> Dict[str, Any]:
+    if not verify_admin(admin_secret):
+        raise AuthError("管理员密钥无效。")
+    target = _text(day, 10)
+    state = _load_raw()
+    campaign = state.setdefault("campaign", _default_campaign())
+    campaign["activityDays"] = [
+        row for row in (campaign.get("activityDays") or []) if row.get("date") != target
+    ]
+    _save_raw(state)
+    return load_document()
+
+
 def load_document() -> Dict[str, Any]:
     return _public_state(_load_raw())
 

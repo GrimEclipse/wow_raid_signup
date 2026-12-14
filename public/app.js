@@ -11,6 +11,8 @@ let gameData = null;
 let documentState = null;
 let viewMonth = startOfMonth(new Date());
 let editingSignupId = null;
+let focusSignupDay = null;
+let monthSynced = false;
 
 function startOfMonth(value) {
   return new Date(value.getFullYear(), value.getMonth(), 1);
@@ -23,6 +25,10 @@ function isoDate(value) {
 function parseMonth(monthText) {
   const [year, month] = String(monthText || "").split("-").map(Number);
   return startOfMonth(new Date(year, (month || 1) - 1, 1));
+}
+
+function isAdmin() {
+  return Boolean(adminSecret());
 }
 
 function readTokens() {
@@ -41,6 +47,12 @@ function saveToken(signupId, token) {
 
 function adminSecret() {
   return sessionStorage.getItem(ADMIN_KEY) || "";
+}
+
+function setAdminSecret(secret) {
+  if (secret) sessionStorage.setItem(ADMIN_KEY, secret);
+  else sessionStorage.removeItem(ADMIN_KEY);
+  refreshAdminChrome();
 }
 
 async function api(url, options = {}) {
@@ -95,6 +107,22 @@ function activityDays() {
   return campaign().activityDays || [];
 }
 
+function activityByDate(date) {
+  return activityDays().find((row) => row.date === date);
+}
+
+function refreshAdminChrome() {
+  const loggedIn = isAdmin();
+  $("#adminBadge").hidden = !loggedIn;
+  $("#openAdmin").hidden = loggedIn;
+  $("#logoutAdmin").hidden = !loggedIn;
+  $("#openGroupTools").hidden = !loggedIn;
+  $("#calendarHint").textContent = loggedIn
+    ? "已登录管理员：点击空白日期即可新建活动，点已有活动可编辑。"
+    : "成员可直接报名编辑；管理员登录后点击日历日期新建活动。";
+  document.body.classList.toggle("admin-mode", loggedIn);
+}
+
 function renderClassOptions(edition) {
   const keys = gameData?.editions?.[edition]?.classKeys || [];
   const select = $("#classSelect");
@@ -109,7 +137,7 @@ function renderEditionOptions() {
   select.innerHTML = Object.entries(gameData?.editions || {}).map(([key, row]) => (
     `<option value="${escapeHtml(key)}">${escapeHtml(row.label)}</option>`
   )).join("");
-  select.addEventListener("change", () => renderClassOptions(select.value));
+  select.onchange = () => renderClassOptions(select.value);
 }
 
 function renderMonthGrid() {
@@ -123,13 +151,33 @@ function renderMonthGrid() {
   for (let day = 1; day <= daysInMonth; day += 1) {
     const date = `${monthText}-${String(day).padStart(2, "0")}`;
     const meta = raidDates.get(date);
-    html.push(`<div class="day-cell ${meta ? "raid" : ""}">
+    const clickable = isAdmin() || Boolean(meta);
+    html.push(`<button type="button" class="day-cell ${meta ? "raid" : ""} ${clickable ? "clickable" : ""}"
+      data-date="${escapeHtml(date)}" ${clickable ? "" : "disabled"}>
       <div class="day-num">${day}</div>
-      ${meta ? `<div class="day-tag">${escapeHtml(meta.title || meta.startTime || "活动日")}</div>` : ""}
-    </div>`);
+      ${meta
+        ? `<div class="day-tag">${escapeHtml(meta.title || "活动")}<br><span>${escapeHtml(meta.startTime || "")}</span></div>`
+        : (isAdmin() ? '<div class="day-tag add-hint">+ 新建</div>' : "")}
+    </button>`);
   }
   while ((html.length % 7) !== 0) html.push('<div class="day-cell muted"></div>');
   $("#monthGrid").innerHTML = html.join("");
+  $$("#monthGrid .day-cell.clickable").forEach((node) => {
+    node.addEventListener("click", () => handleDayClick(node.dataset.date));
+  });
+}
+
+function handleDayClick(date) {
+  const activity = activityByDate(date);
+  if (isAdmin()) {
+    openActivityDialog(date, activity || null);
+    return;
+  }
+  if (activity) {
+    openSignupDialog(null, date);
+    return;
+  }
+  toast("请管理员登录后创建活动。", true);
 }
 
 function statusDot(status) {
@@ -141,7 +189,7 @@ function nameplateHtml(signup, dayMeta) {
   const meta = classMeta(signup.classKey);
   const day = dayMeta?.date;
   const status = day ? (signup.days?.[day]?.status || "unknown") : "unknown";
-  return `<article class="nameplate" draggable="${adminSecret() ? "true" : "false"}"
+  return `<article class="nameplate" draggable="${isAdmin() ? "true" : "false"}"
     data-signup-id="${escapeHtml(signup.id)}"
     data-day="${escapeHtml(day || "")}"
     style="--class-color:${meta.color}">
@@ -155,16 +203,19 @@ function nameplateHtml(signup, dayMeta) {
 }
 
 function renderActivityList() {
-  $("#campaignTitle").textContent = campaign().title || "本周活动";
+  $("#campaignTitle").textContent = "活动列表";
   $("#pageTitle").textContent = campaign().title || "团本活动签到";
   const rows = activityDays();
   $("#activityList").innerHTML = rows.length
-    ? rows.map((row) => `<article class="activity-card">
+    ? rows.map((row) => `<button type="button" class="activity-card clickable" data-date="${escapeHtml(row.date)}">
       <time>${escapeHtml(row.date)} ${escapeHtml(row.startTime || "")}</time>
       <strong>${escapeHtml(row.title || "团本活动")}</strong>
-      <p class="muted">${escapeHtml(row.notes || "")}</p>
-    </article>`).join("")
-    : '<p class="muted">管理员尚未配置活动日。可先打开「管理员」添加周四/周五/周六等活动时间。</p>';
+      <p class="muted">${escapeHtml(row.notes || (isAdmin() ? "点击编辑" : "点击报名"))}</p>
+    </button>`).join("")
+    : `<p class="muted">${isAdmin() ? "点击上方日历空白日期即可新建活动。" : "还没有活动，请等管理员创建后再报名。"}</p>`;
+  $$("#activityList .activity-card").forEach((node) => {
+    node.addEventListener("click", () => handleDayClick(node.dataset.date));
+  });
 }
 
 function renderDayColumns() {
@@ -191,10 +242,14 @@ function renderDayColumns() {
         .join("");
       return `<section class="day-column" data-day="${escapeHtml(day.date)}">
         <h3>${escapeHtml(day.date)} ${escapeHtml(day.title || "")}</h3>
+        <button type="button" class="btn ghost mini-signup" data-date="${escapeHtml(day.date)}">在这天报名</button>
         <div class="plate-stack">${plates || '<p class="muted">暂无人挂牌</p>'}</div>
       </section>`;
     }).join("")
-    : '<p class="muted">配置活动日后，成员报名会自动出现在对应日期下方。</p>';
+    : '<p class="muted">有活动日后，报名会挂在对应日期下面。</p>';
+  $$(".mini-signup").forEach((node) => {
+    node.addEventListener("click", () => openSignupDialog(null, node.dataset.date));
+  });
   bindNameplateClicks();
 }
 
@@ -202,9 +257,9 @@ function renderGroups() {
   const grouping = campaign().grouping || {};
   const groups = grouping.groups || [];
   const hasGroups = groups.length > 0;
-  $("#groupPanel").hidden = !hasGroups && !adminSecret();
+  $("#groupPanel").hidden = !hasGroups && !isAdmin();
   if (!hasGroups) {
-    $("#groupBoard").innerHTML = "";
+    $("#groupBoard").innerHTML = isAdmin() ? '<p class="muted">在「分团」里设置参数后点自动分团。</p>' : "";
     $("#groupDeficits").innerHTML = "";
     return;
   }
@@ -233,30 +288,31 @@ function renderGroups() {
       职业：${escapeHtml((row.missingClasses || []).join("、")) || "无"}
     </div>`).join("")
     : "";
-  if (adminSecret()) bindDragAndDrop();
+  if (isAdmin()) bindDragAndDrop();
 }
 
 function refreshMineButton() {
   const ids = Object.keys(readTokens());
   const button = $("#openMine");
   button.hidden = ids.length === 0;
-  if (ids.length === 1) {
-    button.textContent = "我的报名";
-    button.onclick = () => openSignupDialog(ids[0]);
-  } else if (ids.length > 1) {
-    button.textContent = `我的报名（${ids.length}）`;
+  if (ids.length) {
+    button.textContent = ids.length === 1 ? "我的报名" : `我的报名（${ids.length}）`;
     button.onclick = () => openSignupDialog(ids[0]);
   }
 }
 
 function renderAll() {
-  if (campaign().month) viewMonth = parseMonth(campaign().month);
+  if (!monthSynced && campaign().month) {
+    viewMonth = parseMonth(campaign().month);
+    monthSynced = true;
+  }
+  refreshAdminChrome();
   refreshMineButton();
   renderMonthGrid();
   renderActivityList();
   renderDayColumns();
   renderGroups();
-  hydrateAdminForm();
+  hydrateGroupForm();
 }
 
 async function refreshDocument() {
@@ -270,14 +326,15 @@ function bindNameplateClicks() {
   });
 }
 
-function openSignupDialog(signupId = null) {
+function openSignupDialog(signupId = null, preferDate = null) {
   editingSignupId = signupId;
+  focusSignupDay = preferDate;
   const form = $("#signupForm");
   form.reset();
   const edition = documentState?.settings?.defaultEdition || "retail";
   $("#editionSelect").value = edition;
   renderClassOptions(edition);
-  renderDayPickList();
+  renderDayPickList(preferDate);
   $("#deleteSignup").hidden = !signupId;
   if (signupId) {
     const row = signups().find((item) => item.id === signupId);
@@ -289,15 +346,34 @@ function openSignupDialog(signupId = null) {
       form.role.value = row.role;
       applyDayPickValues(row.days || {});
     }
+  } else if (preferDate) {
+    applyDayPickValues({ [preferDate]: { status: "yes" } });
   }
   $("#signupDialog").showModal();
 }
 
-function renderDayPickList() {
+function openActivityDialog(date, existing) {
+  if (!isAdmin()) {
+    $("#loginDialog").showModal();
+    return;
+  }
+  $("#activityDate").value = date;
+  $("#activityDateLabel").textContent = `日期：${date}`;
+  $("#activityDialogTitle").textContent = existing ? "编辑活动" : "新建活动";
+  $("#activityTitle").value = existing?.title || "团本活动";
+  $("#activityTime").value = existing?.startTime || "19:30";
+  $("#activityNotes").value = existing?.notes || "";
+  $("#deleteActivity").hidden = !existing;
+  $("#activityDialog").showModal();
+  $("#activityTitle").focus();
+  $("#activityTitle").select();
+}
+
+function renderDayPickList(preferDate = null) {
   const host = $("#dayPickList");
   const days = activityDays();
   host.innerHTML = days.length
-    ? days.map((day) => `<div class="day-pick-row" data-date="${escapeHtml(day.date)}">
+    ? days.map((day) => `<div class="day-pick-row ${preferDate === day.date ? "focus" : ""}" data-date="${escapeHtml(day.date)}">
       <span>${escapeHtml(day.date)} ${escapeHtml(day.title || "")}</span>
       <select data-status>
         <option value="yes">能来</option>
@@ -306,7 +382,7 @@ function renderDayPickList() {
         <option value="unknown">未确定</option>
       </select>
     </div>`).join("")
-    : '<p class="muted">请等管理员添加活动日。</p>';
+    : '<p class="muted">还没有活动日，请等管理员创建。</p>';
 }
 
 function applyDayPickValues(days) {
@@ -324,58 +400,49 @@ function collectDayPicks() {
   return days;
 }
 
-function hydrateAdminForm() {
+function hydrateGroupForm() {
   const grouping = campaign().grouping || {};
   const req = grouping.requirements || {};
   const per = req.perGroup || {};
-  $("#adminTitle").value = campaign().title || "";
-  $("#adminMonth").value = campaign().month || isoDate(viewMonth).slice(0, 7);
   $("#adminMode").value = String(grouping.mode || 10);
   $("#adminGroupCount").value = grouping.groupCount || 2;
   $("input[name='tank']").value = per.tank ?? 2;
   $("input[name='healer']").value = per.healer ?? 2;
   $("input[name='dps']").value = per.dps ?? 6;
   $("#adminMandatory").value = (req.mandatoryClasses || []).join(",");
-  renderAdminDayRows();
-  const secretInput = $("input[name='adminSecret']");
-  if (adminSecret()) secretInput.value = adminSecret();
 }
 
-function renderAdminDayRows() {
-  const host = $("#adminDayRows");
-  const rows = activityDays();
-  host.innerHTML = (rows.length ? rows : [{ date: "", title: "", startTime: "", notes: "" }]).map((row) => `
-    <div class="admin-day-row">
-      <input data-field="date" type="date" value="${escapeHtml(row.date)}">
-      <input data-field="title" placeholder="活动标题" value="${escapeHtml(row.title || "")}">
-      <input data-field="startTime" placeholder="19:30" value="${escapeHtml(row.startTime || "")}">
-      <button class="btn ghost" type="button" data-remove-day>删</button>
-    </div>`).join("");
-  host.querySelectorAll("[data-remove-day]").forEach((button) => {
-    button.addEventListener("click", () => {
-      button.closest(".admin-day-row")?.remove();
-      if (!host.querySelector(".admin-day-row")) renderAdminDayRows();
-    });
-  });
-}
-
-function collectAdminDays() {
-  return $$("#adminDayRows .admin-day-row").map((row) => ({
-    date: row.querySelector('[data-field="date"]').value,
-    title: row.querySelector('[data-field="title"]').value.trim(),
-    startTime: row.querySelector('[data-field="startTime"]').value.trim(),
-    notes: "",
-  })).filter((row) => row.date);
-}
-
-async function saveCampaignFromAdmin() {
-  const secret = $("input[name='adminSecret']").value.trim();
-  if (!secret) return toast("请填写管理员密钥。", true);
-  sessionStorage.setItem(ADMIN_KEY, secret);
+async function saveActivityFromDialog() {
   const payload = {
-    title: $("#adminTitle").value.trim(),
-    month: $("#adminMonth").value.trim(),
-    activityDays: collectAdminDays(),
+    date: $("#activityDate").value,
+    title: $("#activityTitle").value.trim() || "团本活动",
+    startTime: $("#activityTime").value.trim() || "19:30",
+    notes: $("#activityNotes").value.trim(),
+  };
+  documentState = await api("/api/admin/activity-day", {
+    method: "POST",
+    body: JSON.stringify(payload),
+    admin: true,
+  });
+  $("#activityDialog").close();
+  toast("活动已保存。");
+  renderAll();
+}
+
+async function deleteCurrentActivity() {
+  const date = $("#activityDate").value;
+  if (!date) return;
+  documentState = await api(`/api/admin/activity-day/${encodeURIComponent(date)}`, {
+    method: "DELETE",
+    admin: true,
+  });
+  $("#activityDialog").close();
+  toast("活动已删除。");
+  renderAll();
+}
+
+async function saveGrouping() {
+  const payload = {
     grouping: {
       mode: Number($("#adminMode").value),
       groupCount: Number($("#adminGroupCount").value),
@@ -392,17 +459,19 @@ async function saveCampaignFromAdmin() {
       deficits: campaign().grouping?.deficits || [],
     },
   };
-  documentState = await api("/api/admin/campaign", { method: "PUT", body: JSON.stringify(payload), admin: true });
-  toast("活动配置已保存。");
+  documentState = await api("/api/admin/campaign", {
+    method: "PUT",
+    body: JSON.stringify(payload),
+    admin: true,
+  });
+  toast("分团参数已保存。");
   renderAll();
 }
 
 async function runAutoGroup() {
-  const secret = $("input[name='adminSecret']").value.trim();
-  if (!secret) return toast("请先填写管理员密钥。", true);
-  sessionStorage.setItem(ADMIN_KEY, secret);
   documentState = await api("/api/admin/auto-group", { method: "POST", body: "{}", admin: true });
   toast("已根据报名自动分团。");
+  $("#groupDialog").close();
   renderAll();
 }
 
@@ -451,9 +520,10 @@ async function bootstrap() {
   ]);
   gameData = data;
   renderEditionOptions();
-  renderClassOptions(campaign()?.defaultEdition || "retail");
+  renderClassOptions("retail");
+  refreshAdminChrome();
   if (bootstrapInfo.adminSecretPlainOnce) {
-    toast(`首次管理员密钥：${bootstrapInfo.adminSecretPlainOnce}（请保存到环境变量 SIGNUP_ADMIN_SECRET）`);
+    toast(`首次管理员密钥：${bootstrapInfo.adminSecretPlainOnce}`);
   }
   await refreshDocument();
 }
@@ -467,23 +537,46 @@ $("#nextMonth").addEventListener("click", () => {
   renderMonthGrid();
 });
 $("#openSignup").addEventListener("click", () => openSignupDialog());
-$("#openAdmin").addEventListener("click", () => {
-  hydrateAdminForm();
-  $("#adminDialog").showModal();
+$("#openAdmin").addEventListener("click", () => $("#loginDialog").showModal());
+$("#logoutAdmin").addEventListener("click", () => {
+  setAdminSecret("");
+  toast("已退出管理员。");
+  renderAll();
+});
+$("#openGroupTools").addEventListener("click", () => {
+  hydrateGroupForm();
+  $("#groupDialog").showModal();
 });
 $$("[data-close]").forEach((node) => node.addEventListener("click", () => node.closest("dialog")?.close()));
-$("#addAdminDay").addEventListener("click", () => {
-  $("#adminDayRows").insertAdjacentHTML("beforeend", `<div class="admin-day-row">
-    <input data-field="date" type="date">
-    <input data-field="title" placeholder="活动标题">
-    <input data-field="startTime" placeholder="19:30">
-    <button class="btn ghost" type="button" data-remove-day>删</button>
-  </div>`);
-  $("#adminDayRows [data-remove-day]").forEach((button) => {
-    button.onclick = () => button.closest(".admin-day-row")?.remove();
-  });
+
+$("#loginForm").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const secret = event.currentTarget.secret.value.trim();
+  try {
+    await api("/api/admin/login", {
+      method: "POST",
+      body: JSON.stringify({ secret }),
+      headers: { "X-Admin-Secret": secret },
+    });
+    setAdminSecret(secret);
+    $("#loginDialog").close();
+    toast("管理员已登录。点击日历空白格即可新建活动。");
+    renderAll();
+  } catch (error) {
+    toast(error.message, true);
+  }
 });
-$("#saveCampaign").addEventListener("click", () => saveCampaignFromAdmin().catch((error) => toast(error.message, true)));
+
+$("#activityForm").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  try {
+    await saveActivityFromDialog();
+  } catch (error) {
+    toast(error.message, true);
+  }
+});
+$("#deleteActivity").addEventListener("click", () => deleteCurrentActivity().catch((error) => toast(error.message, true)));
+$("#saveGrouping").addEventListener("click", () => saveGrouping().catch((error) => toast(error.message, true)));
 $("#runAutoGroup").addEventListener("click", () => runAutoGroup().catch((error) => toast(error.message, true)));
 
 $("#signupForm").addEventListener("submit", async (event) => {
@@ -505,7 +598,7 @@ $("#signupForm").addEventListener("submit", async (event) => {
       signupToken: payload.token,
     });
     saveToken(result.signup.id, result.signup.token);
-    toast(editingSignupId ? "报名已更新。" : "报名成功。编辑口令已保存在本机浏览器。");
+    toast(editingSignupId ? "报名已更新。" : "报名成功，可随时回来修改。");
     $("#signupDialog").close();
     await refreshDocument();
   } catch (error) {

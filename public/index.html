@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>团本活动签到 · Avalon</title>
-  <link rel="stylesheet" href="/styles.css?v=1">
+  <link rel="stylesheet" href="/styles.css?v=2">
 </head>
 <body>
   <div class="texture" aria-hidden="true"></div>
@@ -17,9 +17,12 @@
       </div>
     </div>
     <div class="top-actions">
+      <span id="adminBadge" class="admin-badge" hidden>管理员已登录</span>
       <button id="openSignup" class="btn gold" type="button">我要报名</button>
       <button id="openMine" class="btn ghost" type="button" hidden>我的报名</button>
-      <button id="openAdmin" class="btn ghost" type="button">管理员</button>
+      <button id="openGroupTools" class="btn ghost" type="button" hidden>分团</button>
+      <button id="openAdmin" class="btn ghost" type="button">管理员登录</button>
+      <button id="logoutAdmin" class="btn ghost" type="button" hidden>退出登录</button>
     </div>
   </header>
 
@@ -30,6 +33,7 @@
         <div class="month-title">
           <p class="eyebrow">ACTIVITY MONTH</p>
           <h2 id="monthLabel">—</h2>
+          <p id="calendarHint" class="muted calendar-hint">成员可直接报名；管理员登录后点击日期新建活动。</p>
         </div>
         <button id="nextMonth" class="icon-btn" type="button" aria-label="下个月">›</button>
       </div>
@@ -43,7 +47,7 @@
       <div class="panel-head compact">
         <div>
           <p class="eyebrow">RAID NIGHTS</p>
-          <h2 id="campaignTitle">本周活动</h2>
+          <h2 id="campaignTitle">活动列表</h2>
         </div>
       </div>
       <div id="activityList" class="activity-list"></div>
@@ -54,7 +58,7 @@
         <div>
           <p class="eyebrow">SIGN-UPS</p>
           <h2>报名立牌</h2>
-          <p class="muted">成员自选职责与版本，把名字放到对应活动日下面。</p>
+          <p class="muted">点立牌可编辑自己的报名；无需账号登录。</p>
         </div>
         <div id="rosterStats" class="stats"></div>
       </div>
@@ -66,7 +70,7 @@
         <div>
           <p class="eyebrow">COMPOSITION</p>
           <h2>分团编排</h2>
-          <p class="muted">管理员可自动分团，并拖拽微调。</p>
+          <p class="muted">登录管理员后可自动分团，并拖拽微调。</p>
         </div>
       </div>
       <div id="groupBoard" class="group-board"></div>
@@ -106,37 +110,59 @@
     </form>
   </dialog>
 
-  <dialog id="adminDialog" class="modal wide">
-    <form id="adminForm" method="dialog">
+  <dialog id="loginDialog" class="modal">
+    <form id="loginForm" method="dialog">
       <header>
-        <h2>管理员控制台</h2>
+        <h2>管理员登录</h2>
         <button class="icon-btn" type="button" data-close aria-label="关闭">×</button>
       </header>
-      <p class="muted admin-hint">首次部署请使用服务端控制台打印的管理员密钥。无需为团员开通账号。</p>
-      <label>管理员密钥<input name="adminSecret" type="password" autocomplete="off" placeholder="保存于本机浏览器会话"></label>
+      <p class="muted">登录后可点击日历格子新建 / 编辑活动。成员报名无需登录。</p>
+      <label>管理员密钥<input name="secret" type="password" autocomplete="current-password" required placeholder="SIGNUP_ADMIN_SECRET"></label>
+      <footer>
+        <button class="btn ghost" type="button" data-close>取消</button>
+        <button class="btn gold" type="submit">登录</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <dialog id="activityDialog" class="modal">
+    <form id="activityForm" method="dialog">
+      <header>
+        <h2 id="activityDialogTitle">新建活动</h2>
+        <button class="icon-btn" type="button" data-close aria-label="关闭">×</button>
+      </header>
+      <p class="muted" id="activityDateLabel">日期</p>
+      <input type="hidden" name="date" id="activityDate">
       <div class="field-grid">
-        <label>活动标题<input name="title" id="adminTitle"></label>
-        <label>月份<input name="month" id="adminMonth" pattern="\d{4}-\d{2}"></label>
+        <label>标题<input name="title" id="activityTitle" maxlength="120" value="团本活动" required></label>
+        <label>开始时间<input name="startTime" id="activityTime" maxlength="20" value="19:30" placeholder="19:30"></label>
+        <label class="span-2">备注<input name="notes" id="activityNotes" maxlength="500" placeholder="可选，例如打 5 个头"></label>
       </div>
-      <div class="admin-days">
-        <h3>活动日</h3>
-        <div id="adminDayRows"></div>
-        <button class="btn ghost" type="button" id="addAdminDay">+ 添加活动日</button>
+      <footer>
+        <button class="btn danger" type="button" id="deleteActivity" hidden>删除活动</button>
+        <button class="btn ghost" type="button" data-close>取消</button>
+        <button class="btn gold" type="submit">保存</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <dialog id="groupDialog" class="modal wide">
+    <form id="groupForm" method="dialog">
+      <header>
+        <h2>分团参数</h2>
+        <button class="icon-btn" type="button" data-close aria-label="关闭">×</button>
+      </header>
+      <div class="field-grid triple">
+        <label>团型<select name="mode" id="adminMode"><option value="10">10 人团</option><option value="20">20 人团</option></select></label>
+        <label>团队数量<input name="groupCount" id="adminGroupCount" type="number" min="1" max="8" value="2"></label>
+        <label>每团坦克<input name="tank" type="number" min="0" max="10" value="2"></label>
+        <label>每团治疗<input name="healer" type="number" min="0" max="10" value="2"></label>
+        <label>每团输出<input name="dps" type="number" min="0" max="20" value="6"></label>
+        <label class="span-2">硬性职业（逗号分隔）<input name="mandatoryClasses" id="adminMandatory" placeholder="shaman,druid"></label>
       </div>
-      <div class="admin-grouping">
-        <h3>分团参数</h3>
-        <div class="field-grid triple">
-          <label>团型<select name="mode" id="adminMode"><option value="10">10 人团</option><option value="20">20 人团</option></select></label>
-          <label>团队数量<input name="groupCount" id="adminGroupCount" type="number" min="1" max="8" value="2"></label>
-          <label>每团坦克<input name="tank" type="number" min="0" max="10" value="2"></label>
-          <label>每团治疗<input name="healer" type="number" min="0" max="10" value="2"></label>
-          <label>每团输出<input name="dps" type="number" min="0" max="20" value="6"></label>
-          <label class="span-2">硬性职业（逗号分隔，如 shaman,druid）<input name="mandatoryClasses" id="adminMandatory" placeholder="shaman,druid"></label>
-        </div>
-        <div class="admin-actions">
-          <button class="btn gold" type="button" id="saveCampaign">保存活动配置</button>
-          <button class="btn ghost" type="button" id="runAutoGroup">自动分团</button>
-        </div>
+      <div class="admin-actions">
+        <button class="btn gold" type="button" id="saveGrouping">保存参数</button>
+        <button class="btn ghost" type="button" id="runAutoGroup">自动分团</button>
       </div>
       <footer>
         <button class="btn ghost" type="button" data-close>关闭</button>
@@ -144,6 +170,6 @@
     </form>
   </dialog>
 
-  <script src="/app.js?v=1" type="module"></script>
+  <script src="/app.js?v=2" type="module"></script>
 </body>
 </html>
