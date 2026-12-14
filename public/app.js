@@ -236,8 +236,22 @@ function renderGroups() {
   if (adminSecret()) bindDragAndDrop();
 }
 
+function refreshMineButton() {
+  const ids = Object.keys(readTokens());
+  const button = $("#openMine");
+  button.hidden = ids.length === 0;
+  if (ids.length === 1) {
+    button.textContent = "我的报名";
+    button.onclick = () => openSignupDialog(ids[0]);
+  } else if (ids.length > 1) {
+    button.textContent = `我的报名（${ids.length}）`;
+    button.onclick = () => openSignupDialog(ids[0]);
+  }
+}
+
 function renderAll() {
   if (campaign().month) viewMonth = parseMonth(campaign().month);
+  refreshMineButton();
   renderMonthGrid();
   renderActivityList();
   renderDayColumns();
@@ -260,7 +274,7 @@ function openSignupDialog(signupId = null) {
   editingSignupId = signupId;
   const form = $("#signupForm");
   form.reset();
-  const edition = campaign().defaultEdition || "retail";
+  const edition = documentState?.settings?.defaultEdition || "retail";
   $("#editionSelect").value = edition;
   renderClassOptions(edition);
   renderDayPickList();
