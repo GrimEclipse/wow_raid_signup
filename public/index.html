@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>团本活动签到 · Avalon</title>
+  <link rel="stylesheet" href="/styles.css?v=1">
+</head>
+<body>
+  <div class="texture" aria-hidden="true"></div>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-mark" aria-hidden="true"></span>
+      <div>
+        <p class="eyebrow">RAID ROSTER</p>
+        <h1 id="pageTitle">团本活动签到</h1>
+      </div>
+    </div>
+    <div class="top-actions">
+      <button id="openSignup" class="btn gold" type="button">我要报名</button>
+      <button id="openAdmin" class="btn ghost" type="button">管理员</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <section class="panel calendar-panel">
+      <div class="panel-head">
+        <button id="prevMonth" class="icon-btn" type="button" aria-label="上个月">‹</button>
+        <div class="month-title">
+          <p class="eyebrow">ACTIVITY MONTH</p>
+          <h2 id="monthLabel">—</h2>
+        </div>
+        <button id="nextMonth" class="icon-btn" type="button" aria-label="下个月">›</button>
+      </div>
+      <div class="weekday-row">
+        <span>周一</span><span>周二</span><span>周三</span><span>周四</span><span>周五</span><span>周六</span><span>周日</span>
+      </div>
+      <div id="monthGrid" class="month-grid"></div>
+    </section>
+
+    <section class="panel activity-panel">
+      <div class="panel-head compact">
+        <div>
+          <p class="eyebrow">RAID NIGHTS</p>
+          <h2 id="campaignTitle">本周活动</h2>
+        </div>
+      </div>
+      <div id="activityList" class="activity-list"></div>
+    </section>
+
+    <section class="panel roster-panel">
+      <div class="panel-head compact">
+        <div>
+          <p class="eyebrow">SIGN-UPS</p>
+          <h2>报名立牌</h2>
+          <p class="muted">成员自选职责与版本，把名字放到对应活动日下面。</p>
+        </div>
+        <div id="rosterStats" class="stats"></div>
+      </div>
+      <div id="dayColumns" class="day-columns"></div>
+    </section>
+
+    <section class="panel group-panel" id="groupPanel" hidden>
+      <div class="panel-head compact">
+        <div>
+          <p class="eyebrow">COMPOSITION</p>
+          <h2>分团编排</h2>
+          <p class="muted">管理员可自动分团，并拖拽微调。</p>
+        </div>
+      </div>
+      <div id="groupBoard" class="group-board"></div>
+      <div id="groupDeficits" class="deficit-list"></div>
+    </section>
+  </main>
+
+  <div id="toast" class="toast" hidden role="status"></div>
+
+  <dialog id="signupDialog" class="modal">
+    <form id="signupForm" method="dialog">
+      <header>
+        <h2>填写报名</h2>
+        <button class="icon-btn" type="button" data-close aria-label="关闭">×</button>
+      </header>
+      <div class="field-grid">
+        <label>角色名 / 昵称<input name="name" required maxlength="40" placeholder="与游戏里一致更好认"></label>
+        <label>游戏版本
+          <select name="edition" id="editionSelect"></select>
+        </label>
+        <label>职业<select name="classKey" id="classSelect"></select></label>
+        <label>职责<select name="role">
+          <option value="tank">坦克</option>
+          <option value="healer">治疗</option>
+          <option value="dps" selected>输出</option>
+        </select></label>
+      </div>
+      <fieldset class="day-picks" id="dayPickFieldset">
+        <legend>各日活动出席</legend>
+        <div id="dayPickList" class="day-pick-list"></div>
+      </fieldset>
+      <footer>
+        <button class="btn ghost" type="button" data-close>取消</button>
+        <button class="btn gold" type="submit">保存报名</button>
+        <button class="btn danger" type="button" id="deleteSignup" hidden>删除我的报名</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <dialog id="adminDialog" class="modal wide">
+    <form id="adminForm" method="dialog">
+      <header>
+        <h2>管理员控制台</h2>
+        <button class="icon-btn" type="button" data-close aria-label="关闭">×</button>
+      </header>
+      <p class="muted admin-hint">首次部署请使用服务端控制台打印的管理员密钥。无需为团员开通账号。</p>
+      <label>管理员密钥<input name="adminSecret" type="password" autocomplete="off" placeholder="保存于本机浏览器会话"></label>
+      <div class="field-grid">
+        <label>活动标题<input name="title" id="adminTitle"></label>
+        <label>月份<input name="month" id="adminMonth" pattern="\d{4}-\d{2}"></label>
+      </div>
+      <div class="admin-days">
+        <h3>活动日</h3>
+        <div id="adminDayRows"></div>
+        <button class="btn ghost" type="button" id="addAdminDay">+ 添加活动日</button>
+      </div>
+      <div class="admin-grouping">
+        <h3>分团参数</h3>
+        <div class="field-grid triple">
+          <label>团型<select name="mode" id="adminMode"><option value="10">10 人团</option><option value="20">20 人团</option></select></label>
+          <label>团队数量<input name="groupCount" id="adminGroupCount" type="number" min="1" max="8" value="2"></label>
+          <label>每团坦克<input name="tank" type="number" min="0" max="10" value="2"></label>
+          <label>每团治疗<input name="healer" type="number" min="0" max="10" value="2"></label>
+          <label>每团输出<input name="dps" type="number" min="0" max="20" value="6"></label>
+          <label class="span-2">硬性职业（逗号分隔，如 shaman,druid）<input name="mandatoryClasses" id="adminMandatory" placeholder="shaman,druid"></label>
+        </div>
+        <div class="admin-actions">
+          <button class="btn gold" type="button" id="saveCampaign">保存活动配置</button>
+          <button class="btn ghost" type="button" id="runAutoGroup">自动分团</button>
+        </div>
+      </div>
+      <footer>
+        <button class="btn ghost" type="button" data-close>关闭</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <script src="/app.js?v=1" type="module"></script>
+</body>
+</html>

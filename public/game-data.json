@@ -1,0 +1,46 @@
+{
+  "editions": {
+    "retail": {
+      "label": "正式服",
+      "description": "含唤魔师、恶魔猎手等当前版本职业。",
+      "classKeys": [
+        "warrior", "paladin", "hunter", "rogue", "priest", "deathknight",
+        "shaman", "mage", "warlock", "monk", "druid", "demonhunter", "evoker"
+      ]
+    },
+    "classic": {
+      "label": "无限服 / 经典",
+      "description": "巫妖王之怒经典服职业集合：无武僧、恶魔猎手、唤魔师。",
+      "classKeys": [
+        "warrior", "paladin", "hunter", "rogue", "priest", "deathknight",
+        "shaman", "mage", "warlock", "druid"
+      ]
+    }
+  },
+  "classes": {
+    "warrior": { "name": "战士", "color": "#C79C6E", "icon": "warrior-arms.jpg" },
+    "paladin": { "name": "圣骑士", "color": "#F58CBA", "icon": "paladin-holy.jpg" },
+    "hunter": { "name": "猎人", "color": "#ABD473", "icon": "hunter-beastmastery.jpg" },
+    "rogue": { "name": "潜行者", "color": "#FFF569", "icon": "rogue-assassination.jpg" },
+    "priest": { "name": "牧师", "color": "#FFFFFF", "icon": "priest-holy.jpg" },
+    "deathknight": { "name": "死亡骑士", "color": "#C41F3B", "icon": "deathknight-blood.jpg" },
+    "shaman": { "name": "萨满祭司", "color": "#0070DE", "icon": "shaman-restoration.jpg" },
+    "mage": { "name": "法师", "color": "#69CCF0", "icon": "mage-arcane.jpg" },
+    "warlock": { "name": "术士", "color": "#9482C9", "icon": "warlock-affliction.jpg" },
+    "monk": { "name": "武僧", "color": "#00FF96", "icon": "monk-brewmaster.jpg" },
+    "druid": { "name": "德鲁伊", "color": "#FF7D0A", "icon": "druid-balance.jpg" },
+    "demonhunter": { "name": "恶魔猎手", "color": "#A330C9", "icon": "demonhunter-havoc.jpg" },
+    "evoker": { "name": "唤魔师", "color": "#33937F", "icon": "evoker-devastation.jpg" }
+  },
+  "roles": {
+    "tank": { "label": "坦克", "short": "T" },
+    "healer": { "label": "治疗", "short": "H" },
+    "dps": { "label": "输出", "short": "D" }
+  },
+  "attendance": {
+    "yes": { "label": "能来", "tone": "good" },
+    "late": { "label": "迟到", "tone": "warn" },
+    "no": { "label": "请假", "tone": "bad" },
+    "unknown": { "label": "未填", "tone": "muted" }
+  }
+}
