@@ -1,147 +1,211 @@
 #!/usr/bin/env python3
-"""Standalone HTTP server for raid activity sign-ups and team grouping."""
+"""HTTP service for raid sign-ups. Static resources are served only from public/."""
 from __future__ import annotations
 
+import argparse
 import json
-import mimetypes
+import os
 import re
-import sys
-from http import HTTPStatus
+import secrets
+import sqlite3
+import threading
+import time
+from http.cookies import CookieError, SimpleCookie
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
-from typing import Any, Dict, Tuple
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urlsplit
 
 import raid_signup_store as store
 
-ROOT = Path(__file__).resolve().parent
-PUBLIC = ROOT / "public"
-HOST = "127.0.0.1"
-PORT = 8765
+PUBLIC = store.ROOT / "public"
+COOKIE = "raid_signup_admin"
+SESSION_TTL = 12 * 3600
 
 
-def json_bytes(payload: Any, status: int = HTTPStatus.OK) -> Tuple[int, bytes, str]:
-    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-    return status, body, "application/json; charset=utf-8"
+def setting(name):
+    env_file = store.ROOT / ".env"
+    if name in os.environ:
+        return os.environ[name].strip()
+    value = ""
+    if env_file.exists():
+        for line in env_file.read_text(encoding="utf-8-sig").splitlines():
+            key, _, raw = line.partition("=")
+            if key.strip() == name:
+                value = raw.strip().strip("'\"")
+    return value
+
+
+def load_admin_secret():
+    value = setting("SIGNUP_ADMIN_SECRET")
+    if not value or value == "请改成你自己的长密钥":
+        value = secrets.token_urlsafe(24)
+        with (store.ROOT / ".env").open("a", encoding="utf-8") as file:
+            file.write(f"\nSIGNUP_ADMIN_SECRET={value}\n")
+        print("已为本机生成管理员密钥，请在项目目录的 .env 中查看。")
+    return value
+
+
+class RaidServer(ThreadingHTTPServer):
+    def __init__(self, address, secret, *, local_admin_only=False):
+        self.secret = secret.encode("utf-8")
+        self.local_admin_only = local_admin_only
+        self.sessions = {}
+        self.lock = threading.Lock()
+        super().__init__(address, Handler)
+
+    def login(self, value):
+        if not self.secret or not isinstance(value, str) or not secrets.compare_digest(value.strip().encode("utf-8"), self.secret):
+            raise store.AuthError("管理员密钥不正确。")
+        session = secrets.token_urlsafe(32)
+        now = time.monotonic()
+        with self.lock:
+            self.sessions = {k: v for k, v in self.sessions.items() if v > now}
+            self.sessions[session] = now + SESSION_TTL
+        return session
 
 
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(PUBLIC), **kwargs)
 
-    def log_message(self, format: str, *args) -> None:
-        sys.stderr.write("%s - %s\n" % (self.address_string(), format % args))
+    def end_headers(self):
+        # Revalidate the form, its rules and edition data together after updates.
+        path = getattr(self, "path", "").partition("?")[0]
+        if path == "/" or path.endswith((".html", ".js", ".css", ".json")):
+            self.send_header("Cache-Control", "no-cache")
+        super().end_headers()
 
-    def read_json(self) -> Dict[str, Any]:
-        length = int(self.headers.get("Content-Length") or 0)
-        raw = self.rfile.read(length) if length else b"{}"
+    def admin_allowed(self):
+        if not self.server.local_admin_only:
+            return True
+        return (self.client_address[0] == "127.0.0.1"
+                and self.headers.get_all("Host") == [f"127.0.0.1:{self.server.server_port}"]
+                and not any(key.lower().startswith(("forwarded", "x-forwarded-", "x-real-ip",
+                                                     "cf-connecting-ip", "via")) for key in self.headers))
+
+    def session_id(self):
+        cookie = SimpleCookie()
         try:
-            return json.loads(raw.decode("utf-8"))
-        except json.JSONDecodeError:
-            return {}
+            cookie.load(self.headers.get("Cookie", ""))
+        except CookieError:
+            return ""
+        return cookie[COOKIE].value if COOKIE in cookie else ""
 
-    def admin_secret(self) -> str:
-        return str(self.headers.get("X-Admin-Secret") or "").strip()
+    def is_admin(self):
+        if not self.admin_allowed():
+            return False
+        with self.server.lock:
+            return self.server.sessions.get(self.session_id(), 0) > time.monotonic()
 
-    def send_payload(self, status: int, body: bytes, content_type: str) -> None:
+    def send_json(self, payload, status=200, session=None):
+        body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
-        self.send_header("Content-Type", content_type)
+        if session is not None:
+            age = SESSION_TTL if session else 0
+            self.send_header("Set-Cookie", f"{COOKIE}={session}; HttpOnly; SameSite=Strict; Path=/api; Max-Age={age}")
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(body)
 
-    def send_json(self, payload: Any, status: int = HTTPStatus.OK) -> None:
-        code, body, content_type = json_bytes(payload, status)
-        self.send_payload(code, body, content_type)
-
-    def do_GET(self) -> None:
-        path = urlparse(self.path).path
+    def do_GET(self):
+        path = urlsplit(self.path).path
         if path == "/api/health":
             return self.send_json({"ok": True})
         if path == "/api/document":
-            return self.send_json(store.load_document())
-        if path == "/api/bootstrap":
-            return self.send_json(store.bootstrap_info())
+            return self.send_json({**store.load_document(self.headers.get("X-Event-Token", "")),
+                                   "isAdmin": self.is_admin(), "adminLoginAllowed": self.admin_allowed()})
         if path == "/api/game-data":
-            return self.send_file(ROOT / "public" / "game-data.json")
-        if path == "/" or path == "":
-            self.path = "/index.html"
+            return self.send_json(store.GAME)
+        if path.startswith("/api/"):
+            return self.send_json({"error": "未知接口。"}, 404)
         return super().do_GET()
 
-    def send_file(self, file_path: Path) -> None:
-        if not file_path.is_file():
-            return self.send_json({"error": "未找到资源"}, HTTPStatus.NOT_FOUND)
-        data = file_path.read_bytes()
-        content_type = mimetypes.guess_type(str(file_path))[0] or "application/octet-stream"
-        self.send_payload(HTTPStatus.OK, data, content_type)
-
-    def do_POST(self) -> None:
-        path = urlparse(self.path).path
-        body = self.read_json()
+    def read_json(self):
+        length = int(self.headers.get("Content-Length", "0"))
+        if not 0 <= length <= 65536:
+            raise ValueError("请求体大小无效。")
+        if not length:
+            return {}
+        if self.headers.get_content_type() != "application/json":
+            raise ValueError("请求必须使用 JSON 格式。")
         try:
-            if path == "/api/signups":
-                token = str(body.get("token") or self.headers.get("X-Signup-Token") or "")
-                return self.send_json(store.upsert_signup(body, signup_token=token or None))
+            payload = json.loads(self.rfile.read(length).decode("utf-8"))
+        except (UnicodeError, ValueError, RecursionError):
+            raise ValueError("无法读取请求数据。") from None
+        if not isinstance(payload, dict):
+            raise ValueError("请求必须为 JSON 对象。")
+        return payload
+
+    def mutate(self):
+        url = urlsplit(self.path)
+        path = url.path
+        origin = self.headers.get("Origin")
+        if origin and urlsplit(origin).netloc.lower() != self.headers.get("Host", "").lower():
+            raise store.AuthError("请从本网站内操作。")
+        token = self.headers.get("X-Signup-Token", "")
+        access = {"admin": self.is_admin(), "link": self.headers.get("X-Event-Token", "")}
+        if self.command == "POST":
+            body = self.read_json()
+            if path in ("/api/admin/login", "/api/admin/logout") and not self.admin_allowed():
+                raise store.AuthError("仅限本机管理页面登录。")
             if path == "/api/admin/login":
-                return self.send_json(store.login_admin(self.admin_secret() or str(body.get("secret") or "")))
-            if path == "/api/admin/activity-day":
-                return self.send_json(store.upsert_activity_day(body, admin_secret=self.admin_secret()))
-            if path == "/api/admin/auto-group":
-                return self.send_json(store.run_auto_group(admin_secret=self.admin_secret()))
-            if path == "/api/admin/rotate-secret":
-                return self.send_json(
-                    store.rotate_admin_secret(
-                        str(body.get("newSecret") or ""),
-                        current_secret=self.admin_secret(),
-                    )
-                )
-        except store.AuthError as error:
-            return self.send_json({"error": str(error)}, HTTPStatus.FORBIDDEN)
-        except ValueError as error:
-            return self.send_json({"error": str(error)}, HTTPStatus.BAD_REQUEST)
-        return self.send_json({"error": "未知接口"}, HTTPStatus.NOT_FOUND)
+                session = self.server.login(body.get("secret"))
+                return self.send_json({"isAdmin": True, "ok": True}, session=session)
+            if path == "/api/admin/logout":
+                with self.server.lock:
+                    self.server.sessions.pop(self.session_id(), None)
+                return self.send_json({"isAdmin": False, "ok": True}, session="")
+            if path == "/api/signups":
+                return self.send_json(store.upsert_signup(body, token, **access))
+            if path == "/api/admin/links":
+                if not access["admin"]:
+                    raise store.AuthError("只有管理员可以生成和重置链接。")
+                return self.send_json(store.issue_link(body))
+            if path == "/api/admin/events":
+                return self.send_json(store.upsert_event(body, **access))
+            if path in ("/api/admin/auto-group", "/api/admin/groups"):
+                return self.send_json(store.update_groups(body, automatic=path.endswith("/auto-group"), **access))
+        if self.command == "DELETE":
+            signup = re.fullmatch(r"/api/signups/([\w-]+)", path)
+            if signup:
+                event_id = parse_qs(url.query).get("eventId", [""])[0]
+                return self.send_json(store.delete_signup(event_id, signup[1], token, **access))
+            event = re.fullmatch(r"/api/admin/events/([\w-]+)", path)
+            if event:
+                if not access["admin"]:
+                    raise store.AuthError("只有管理员可以删除活动。")
+                return self.send_json(store.delete_event(event[1]))
+        self.send_json({"error": "未知接口。"}, 404)
 
-    def do_PUT(self) -> None:
-        path = urlparse(self.path).path
-        body = self.read_json()
+    def do_POST(self):
         try:
-            if path == "/api/admin/campaign":
-                return self.send_json(store.save_campaign(body, admin_secret=self.admin_secret()))
+            self.mutate()
         except store.AuthError as error:
-            return self.send_json({"error": str(error)}, HTTPStatus.FORBIDDEN)
+            self.send_json({"error": str(error)}, 403)
+        except store.NotFound as error:
+            self.send_json({"error": str(error)}, 404)
+        except store.Conflict as error:
+            self.send_json({"error": str(error)}, 409)
         except ValueError as error:
-            return self.send_json({"error": str(error)}, HTTPStatus.BAD_REQUEST)
-        return self.send_json({"error": "未知接口"}, HTTPStatus.NOT_FOUND)
+            self.send_json({"error": str(error)}, 400)
+        except sqlite3.OperationalError:
+            self.send_json({"error": "活动数据暂不可写，请稍后重试。"}, 503)
 
-    def do_DELETE(self) -> None:
-        path = urlparse(self.path).path
-        signup_match = re.fullmatch(r"/api/signups/([A-Za-z0-9_-]+)", path)
-        day_match = re.fullmatch(r"/api/admin/activity-day/(\d{4}-\d{2}-\d{2})", path)
-        query = parse_qs(urlparse(self.path).query)
+    do_DELETE = do_POST
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8766)
+    args = parser.parse_args()
+    store.initialize()
+    local_only = setting("SIGNUP_LOCAL_ADMIN_ONLY") == "1"
+    with RaidServer((args.host, args.port), load_admin_secret(), local_admin_only=local_only) as server:
+        print(f"团本报名服务已启动 http://{args.host}:{server.server_port}/", flush=True)
         try:
-            if signup_match:
-                token = (query.get("token") or [""])[0] or self.headers.get("X-Signup-Token") or ""
-                return self.send_json(store.delete_signup(signup_match.group(1), signup_token=str(token)))
-            if day_match:
-                return self.send_json(
-                    store.delete_activity_day(day_match.group(1), admin_secret=self.admin_secret())
-                )
-        except store.AuthError as error:
-            return self.send_json({"error": str(error)}, HTTPStatus.FORBIDDEN)
-        except ValueError as error:
-            return self.send_json({"error": str(error)}, HTTPStatus.BAD_REQUEST)
-        return self.send_json({"error": "未知接口"}, HTTPStatus.NOT_FOUND)
-
-
-def main() -> None:
-    with ThreadingHTTPServer((HOST, PORT), Handler) as httpd:
-        bootstrap = store.bootstrap_info()
-        plain = bootstrap.get("adminSecretPlainOnce")
-        print(f"团本签到服务已启动：http://{HOST}:{PORT}/")
-        if plain:
-            print(f"首次运行管理员密钥（请保存到 .env 的 SIGNUP_ADMIN_SECRET）：{plain}")
-        try:
-            httpd.serve_forever()
+            server.serve_forever()
         except KeyboardInterrupt:
             print("\n已停止。")
 

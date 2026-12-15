@@ -6,31 +6,147 @@
       "classKeys": [
         "warrior", "paladin", "hunter", "rogue", "priest", "deathknight",
         "shaman", "mage", "warlock", "monk", "druid", "demonhunter", "evoker"
-      ]
+      ],
+      "specs": {
+        "warrior": [
+          { "key": "warrior-arms", "name": "武器", "role": "dps", "icon": "warrior-arms.jpg" },
+          { "key": "warrior-fury", "name": "狂怒", "role": "dps", "icon": "warrior-fury.jpg" },
+          { "key": "warrior-protection", "name": "防护", "role": "tank", "icon": "warrior-protection.jpg" }
+        ],
+        "paladin": [
+          { "key": "paladin-holy", "name": "神圣", "role": "healer", "icon": "paladin-holy.jpg" },
+          { "key": "paladin-protection", "name": "防护", "role": "tank", "icon": "paladin-protection.jpg" },
+          { "key": "paladin-retribution", "name": "惩戒", "role": "dps", "icon": "paladin-retribution.jpg" }
+        ],
+        "hunter": [
+          { "key": "hunter-beastmastery", "name": "野兽控制", "role": "dps", "icon": "hunter-beastmastery.jpg" },
+          { "key": "hunter-marksmanship", "name": "射击", "role": "dps", "icon": "hunter-marksmanship.jpg" },
+          { "key": "hunter-survival", "name": "生存", "role": "dps", "icon": "hunter-survival.jpg" }
+        ],
+        "rogue": [
+          { "key": "rogue-assassination", "name": "奇袭", "role": "dps", "icon": "rogue-assassination.jpg" },
+          { "key": "rogue-outlaw", "name": "狂徒", "role": "dps", "icon": "rogue-outlaw.jpg" },
+          { "key": "rogue-subtlety", "name": "敏锐", "role": "dps", "icon": "rogue-subtlety.jpg" }
+        ],
+        "priest": [
+          { "key": "priest-discipline", "name": "戒律", "role": "healer", "icon": "priest-discipline.jpg" },
+          { "key": "priest-holy", "name": "神圣", "role": "healer", "icon": "priest-holy.jpg" },
+          { "key": "priest-shadow", "name": "暗影", "role": "dps", "icon": "priest-shadow.jpg" }
+        ],
+        "deathknight": [
+          { "key": "deathknight-blood", "name": "鲜血", "role": "tank", "icon": "deathknight-blood.jpg" },
+          { "key": "deathknight-frost", "name": "冰霜", "role": "dps", "icon": "deathknight-frost.jpg" },
+          { "key": "deathknight-unholy", "name": "邪恶", "role": "dps", "icon": "deathknight-unholy.jpg" }
+        ],
+        "shaman": [
+          { "key": "shaman-elemental", "name": "元素", "role": "dps", "icon": "shaman-elemental.jpg" },
+          { "key": "shaman-enhancement", "name": "增强", "role": "dps", "icon": "shaman-enhancement.jpg" },
+          { "key": "shaman-restoration", "name": "恢复", "role": "healer", "icon": "shaman-restoration.jpg" }
+        ],
+        "mage": [
+          { "key": "mage-arcane", "name": "奥术", "role": "dps", "icon": "mage-arcane.jpg" },
+          { "key": "mage-fire", "name": "火焰", "role": "dps", "icon": "mage-fire.jpg" },
+          { "key": "mage-frost", "name": "冰霜", "role": "dps", "icon": "mage-frost.jpg" }
+        ],
+        "warlock": [
+          { "key": "warlock-affliction", "name": "痛苦", "role": "dps", "icon": "warlock-affliction.jpg" },
+          { "key": "warlock-demonology", "name": "恶魔学识", "role": "dps", "icon": "warlock-demonology.jpg" },
+          { "key": "warlock-destruction", "name": "毁灭", "role": "dps", "icon": "warlock-destruction.jpg" }
+        ],
+        "monk": [
+          { "key": "monk-brewmaster", "name": "酒仙", "role": "tank", "icon": "monk-brewmaster.jpg" },
+          { "key": "monk-windwalker", "name": "踏风", "role": "dps", "icon": "monk-windwalker.jpg" },
+          { "key": "monk-mistweaver", "name": "织雾", "role": "healer", "icon": "monk-mistweaver.jpg" }
+        ],
+        "druid": [
+          { "key": "druid-balance", "name": "平衡", "role": "dps", "icon": "druid-balance.jpg" },
+          { "key": "druid-feral", "name": "野性", "role": "dps", "icon": "druid-feral.jpg" },
+          { "key": "druid-guardian", "name": "守护", "role": "tank", "icon": "druid-guardian.jpg" },
+          { "key": "druid-restoration", "name": "恢复", "role": "healer", "icon": "druid-restoration.jpg" }
+        ],
+        "demonhunter": [
+          { "key": "demonhunter-havoc", "name": "浩劫", "role": "dps", "icon": "demonhunter-havoc.jpg" },
+          { "key": "demonhunter-vengeance", "name": "复仇", "role": "tank", "icon": "demonhunter-vengeance.jpg" },
+          { "key": "demonhunter-devourer", "name": "噬灭", "role": "dps", "icon": "demonhunter-devourer.jpg" }
+        ],
+        "evoker": [
+          { "key": "evoker-devastation", "name": "湮灭", "role": "dps", "icon": "evoker-devastation.jpg" },
+          { "key": "evoker-preservation", "name": "恩护", "role": "healer", "icon": "evoker-preservation.jpg" },
+          { "key": "evoker-augmentation", "name": "增辉", "role": "dps", "icon": "evoker-augmentation.jpg" }
+        ]
+      }
     },
     "classic": {
-      "label": "无限服 / 经典",
-      "description": "巫妖王之怒经典服职业集合：无武僧、恶魔猎手、唤魔师。",
+      "label": "无限服",
+      "description": "联盟和部落均可选择全部九种职业。",
       "classKeys": [
-        "warrior", "paladin", "hunter", "rogue", "priest", "deathknight",
+        "warrior", "paladin", "hunter", "rogue", "priest",
         "shaman", "mage", "warlock", "druid"
-      ]
+      ],
+      "specs": {
+        "warrior": [
+          { "key": "warrior-arms", "name": "武器", "role": "dps", "icon": "warrior-arms.jpg" },
+          { "key": "warrior-fury", "name": "狂暴", "role": "dps", "icon": "warrior-fury.jpg" },
+          { "key": "warrior-protection", "name": "防护", "role": "tank", "icon": "warrior-protection.jpg" }
+        ],
+        "paladin": [
+          { "key": "paladin-holy", "name": "神圣", "role": "healer", "icon": "paladin-holy.jpg" },
+          { "key": "paladin-protection", "name": "防护", "role": "tank", "icon": "paladin-protection.jpg" },
+          { "key": "paladin-retribution", "name": "惩戒", "role": "dps", "icon": "paladin-retribution.jpg" }
+        ],
+        "hunter": [
+          { "key": "hunter-beastmastery", "name": "野兽控制", "role": "dps", "icon": "hunter-beastmastery.jpg" },
+          { "key": "hunter-marksmanship", "name": "射击", "role": "dps", "icon": "hunter-marksmanship.jpg" },
+          { "key": "hunter-survival", "name": "生存", "role": "dps", "icon": "hunter-survival.jpg" }
+        ],
+        "rogue": [
+          { "key": "rogue-assassination", "name": "刺杀", "role": "dps", "icon": "rogue-assassination.jpg" },
+          { "key": "rogue-combat", "name": "战斗", "role": "dps", "icon": "rogue-combat.jpg" },
+          { "key": "rogue-subtlety", "name": "敏锐", "role": "dps", "icon": "rogue-subtlety.jpg" }
+        ],
+        "priest": [
+          { "key": "priest-discipline", "name": "戒律", "role": "healer", "icon": "priest-discipline.jpg" },
+          { "key": "priest-holy", "name": "神圣", "role": "healer", "icon": "priest-holy.jpg" },
+          { "key": "priest-shadow", "name": "暗影", "role": "dps", "icon": "priest-shadow.jpg" }
+        ],
+        "shaman": [
+          { "key": "shaman-elemental", "name": "元素", "role": "dps", "icon": "shaman-elemental.jpg" },
+          { "key": "shaman-enhancement", "name": "增强", "role": "dps", "icon": "shaman-enhancement.jpg" },
+          { "key": "shaman-restoration", "name": "恢复", "role": "healer", "icon": "shaman-restoration.jpg" }
+        ],
+        "mage": [
+          { "key": "mage-arcane", "name": "奥术", "role": "dps", "icon": "mage-arcane.jpg" },
+          { "key": "mage-fire", "name": "火焰", "role": "dps", "icon": "mage-fire.jpg" },
+          { "key": "mage-frost", "name": "冰霜", "role": "dps", "icon": "mage-frost.jpg" }
+        ],
+        "warlock": [
+          { "key": "warlock-affliction", "name": "痛苦", "role": "dps", "icon": "warlock-affliction.jpg" },
+          { "key": "warlock-demonology", "name": "恶魔学识", "role": "dps", "icon": "warlock-demonology.jpg" },
+          { "key": "warlock-destruction", "name": "毁灭", "role": "dps", "icon": "warlock-destruction.jpg" }
+        ],
+        "druid": [
+          { "key": "druid-balance", "name": "平衡", "role": "dps", "icon": "druid-balance.jpg" },
+          { "key": "druid-feral", "name": "野性（猫）", "role": "dps", "icon": "druid-feral.jpg" },
+          { "key": "druid-guardian", "name": "野性（熊）", "role": "tank", "icon": "druid-guardian.jpg" },
+          { "key": "druid-restoration", "name": "恢复", "role": "healer", "icon": "druid-restoration.jpg" }
+        ]
+      }
     }
   },
   "classes": {
-    "warrior": { "name": "战士", "color": "#C79C6E", "icon": "warrior-arms.jpg" },
-    "paladin": { "name": "圣骑士", "color": "#F58CBA", "icon": "paladin-holy.jpg" },
-    "hunter": { "name": "猎人", "color": "#ABD473", "icon": "hunter-beastmastery.jpg" },
-    "rogue": { "name": "潜行者", "color": "#FFF569", "icon": "rogue-assassination.jpg" },
-    "priest": { "name": "牧师", "color": "#FFFFFF", "icon": "priest-holy.jpg" },
-    "deathknight": { "name": "死亡骑士", "color": "#C41F3B", "icon": "deathknight-blood.jpg" },
-    "shaman": { "name": "萨满祭司", "color": "#0070DE", "icon": "shaman-restoration.jpg" },
-    "mage": { "name": "法师", "color": "#69CCF0", "icon": "mage-arcane.jpg" },
-    "warlock": { "name": "术士", "color": "#9482C9", "icon": "warlock-affliction.jpg" },
-    "monk": { "name": "武僧", "color": "#00FF96", "icon": "monk-brewmaster.jpg" },
-    "druid": { "name": "德鲁伊", "color": "#FF7D0A", "icon": "druid-balance.jpg" },
-    "demonhunter": { "name": "恶魔猎手", "color": "#A330C9", "icon": "demonhunter-havoc.jpg" },
-    "evoker": { "name": "唤魔师", "color": "#33937F", "icon": "evoker-devastation.jpg" }
+    "warrior": { "name": "战士", "color": "#C79C6E", "icon": "class-warrior.jpg", "roles": ["tank", "dps"] },
+    "paladin": { "name": "圣骑士", "color": "#F58CBA", "icon": "class-paladin.jpg", "roles": ["tank", "healer", "dps"] },
+    "hunter": { "name": "猎人", "color": "#ABD473", "icon": "class-hunter.jpg", "roles": ["dps"] },
+    "rogue": { "name": "潜行者", "color": "#FFF569", "icon": "class-rogue.jpg", "roles": ["dps"] },
+    "priest": { "name": "牧师", "color": "#FFFFFF", "icon": "class-priest.jpg", "roles": ["healer", "dps"] },
+    "deathknight": { "name": "死亡骑士", "color": "#C41F3B", "icon": "class-deathknight.jpg", "roles": ["tank", "dps"] },
+    "shaman": { "name": "萨满祭司", "color": "#0070DE", "icon": "class-shaman.jpg", "roles": ["healer", "dps"] },
+    "mage": { "name": "法师", "color": "#69CCF0", "icon": "class-mage.jpg", "roles": ["dps"] },
+    "warlock": { "name": "术士", "color": "#9482C9", "icon": "class-warlock.jpg", "roles": ["dps"] },
+    "monk": { "name": "武僧", "color": "#00FF96", "icon": "class-monk.jpg", "roles": ["tank", "healer", "dps"] },
+    "druid": { "name": "德鲁伊", "color": "#FF7D0A", "icon": "class-druid.jpg", "roles": ["tank", "healer", "dps"] },
+    "demonhunter": { "name": "恶魔猎手", "color": "#A330C9", "icon": "class-demonhunter.jpg", "roles": ["tank", "dps"] },
+    "evoker": { "name": "唤魔师", "color": "#33937F", "icon": "class-evoker.jpg", "roles": ["healer", "dps"] }
   },
   "roles": {
     "tank": { "label": "坦克", "short": "T" },

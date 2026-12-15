@@ -1,628 +1,454 @@
-const $ = (selector, root = document) => root.querySelector(selector);
-const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
-const escapeHtml = (value) => String(value ?? "").replace(/[&<>'"]/g, (char) => ({
-  "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;",
-}[char]));
+import {renderCalendar,hidePreview} from './calendar.js';
+import {icon} from './icons.js';
+import {renderTeams} from './teams.js';
+import {roles,bindRules,raidType} from './rules.js';
 
-const TOKEN_KEY = "raidSignupTokens";
-const ADMIN_KEY = "raidSignupAdminSecret";
-
-let gameData = null;
-let documentState = null;
-let viewMonth = startOfMonth(new Date());
-let editingSignupId = null;
-let focusSignupDay = null;
-let monthSynced = false;
-
-function startOfMonth(value) {
-  return new Date(value.getFullYear(), value.getMonth(), 1);
+const $ = selector => document.querySelector(selector);
+const modal = $('#modal');
+const esc = text => String(text ?? '').replace(/[&<>"']/g, c => ({
+  '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'
+})[c]);
+const pad = n => String(n).padStart(2,'0');
+const dateKey = d => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+const today = dateKey(new Date());
+const weekday = day => '日一二三四五六'[new Date(day+'T12:00').getDay()];
+const dateLabel = day => `${+day.slice(5,7)}月${+day.slice(8)}日 周${weekday(day)}`;
+const queryId = () => new URL(location.href).searchParams.get('event');
+const tokenKey = 'raidSignupTokens';
+function tokens(){
+  try {return JSON.parse(localStorage.getItem(tokenKey)) || {};} catch {return {};}
 }
-
-function isoDate(value) {
-  return `${value.getFullYear()}-${String(value.getMonth() + 1).padStart(2, "0")}-${String(value.getDate()).padStart(2, "0")}`;
+const owns = row => Boolean(tokens()[row.id]);
+const counts = event => event.signups.filter(r=>r.status!=='no').length;
+const capacity = e => e.grouping.mode * e.grouping.groupCount;
+const btn = (action,label,symbol='',style='',attr='') =>
+  `<button type="button" data-action="${action}" class="${style}" ${attr}>${symbol?icon(symbol):''}${label}</button>`;
+const statuses = {yes:'准时出席',late:'迟到',no:'请假'};
+let game, events=[], admin=false, selectedId, month=today.slice(0,7), selectedDay=today, tab='roster';
+let snapshot='', revision=0;
+const current = () => events.find(e=>e.id===selectedId);
+const inMonth = () => events.filter(e=>e.date.startsWith(month));
+const monthText = () => `${month.slice(0,4)} 年 ${+month.slice(5)} 月`;
+// 只在当前页面内记住经过验证的场次。重进原场时服务端仍须重新验权。
+const verifiedLinks=new Map();
+let access=null, allowLogin=true, signedIn=false;
+const fragment=()=>new URLSearchParams(location.hash.slice(1));
+function linkToken(){
+  const value=fragment().get('key');
+  return /^[A-Za-z0-9_-]{43}$/.test(value||'')?value:null;
 }
+const granted=e=>!!e && access?.eventId===e.id && access.token===linkToken();
+const canEdit=e=>admin || (granted(e) && access.kind==='edit');
+const canJoin=e=>admin || granted(e);
+const specsFor=(e,key)=>game.editions[e.edition].specs[key]||[];
 
-function parseMonth(monthText) {
-  const [year, month] = String(monthText || "").split("-").map(Number);
-  return startOfMonth(new Date(year, (month || 1) - 1, 1));
+async function api(path,{method='GET',body,token}={}){
+  const headers={};
+  if(linkToken() && queryId()) headers['X-Event-Token']=linkToken();
+  if(body) headers['Content-Type']='application/json';
+  if(token) headers['X-Signup-Token']=token;
+  const res=await fetch(path,{method,headers,body:body?JSON.stringify(body):undefined,cache:'no-store'});
+  const data=await res.json();
+  if(!res.ok) throw new Error(data.error || '请求失败，请稍后重试。');
+  return data;
 }
-
-function isAdmin() {
-  return Boolean(adminSecret());
+function toast(message){
+  const el=$('#toast');
+  el.textContent=message;
+  el.hidden=false;
+  clearTimeout(toast.timeout);
+  toast.timeout=setTimeout(()=>el.hidden=true,3400);
 }
-
-function readTokens() {
-  try {
-    return JSON.parse(localStorage.getItem(TOKEN_KEY) || "{}");
-  } catch {
-    return {};
-  }
-}
-
-function saveToken(signupId, token) {
-  const tokens = readTokens();
-  tokens[signupId] = token;
-  localStorage.setItem(TOKEN_KEY, JSON.stringify(tokens));
-}
-
-function adminSecret() {
-  return sessionStorage.getItem(ADMIN_KEY) || "";
-}
-
-function setAdminSecret(secret) {
-  if (secret) sessionStorage.setItem(ADMIN_KEY, secret);
-  else sessionStorage.removeItem(ADMIN_KEY);
-  refreshAdminChrome();
-}
-
-async function api(url, options = {}) {
-  const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
-  if (options.admin) headers["X-Admin-Secret"] = adminSecret();
-  if (options.signupToken) headers["X-Signup-Token"] = options.signupToken;
-  const response = await fetch(url, { ...options, headers });
-  const payload = await response.json().catch(() => ({}));
-  if (!response.ok) throw Object.assign(new Error(payload.error || `请求失败（${response.status}）`), payload);
-  return payload;
-}
-
-function toast(message, error = false) {
-  const node = $("#toast");
-  node.textContent = message;
-  node.classList.toggle("error", error);
-  node.hidden = false;
-  clearTimeout(toast.timer);
-  toast.timer = setTimeout(() => { node.hidden = true; }, 4200);
-}
-
-function classMeta(classKey) {
-  return gameData?.classes?.[classKey] || { name: classKey || "未设置", color: "#e7edf5", icon: "" };
-}
-
-function iconUrl(classKey) {
-  const icon = classMeta(classKey).icon;
-  return icon ? `/assets/specs/${icon}` : "";
-}
-
-function editionLabel(edition) {
-  return gameData?.editions?.[edition]?.label || edition;
-}
-
-function roleLabel(role) {
-  return gameData?.roles?.[role]?.label || role;
-}
-
-function attendanceLabel(status) {
-  return gameData?.attendance?.[status]?.label || status;
-}
-
-function campaign() {
-  return documentState?.campaign || {};
-}
-
-function signups() {
-  return campaign().signups || [];
-}
-
-function activityDays() {
-  return campaign().activityDays || [];
-}
-
-function activityByDate(date) {
-  return activityDays().find((row) => row.date === date);
-}
-
-function refreshAdminChrome() {
-  const loggedIn = isAdmin();
-  $("#adminBadge").hidden = !loggedIn;
-  $("#openAdmin").hidden = loggedIn;
-  $("#logoutAdmin").hidden = !loggedIn;
-  $("#openGroupTools").hidden = !loggedIn;
-  $("#calendarHint").textContent = loggedIn
-    ? "已登录管理员：点击空白日期即可新建活动，点已有活动可编辑。"
-    : "成员可直接报名编辑；管理员登录后点击日历日期新建活动。";
-  document.body.classList.toggle("admin-mode", loggedIn);
-}
-
-function renderClassOptions(edition) {
-  const keys = gameData?.editions?.[edition]?.classKeys || [];
-  const select = $("#classSelect");
-  select.innerHTML = keys.map((key) => {
-    const meta = classMeta(key);
-    return `<option value="${escapeHtml(key)}" style="color:${meta.color}">${escapeHtml(meta.name)}</option>`;
-  }).join("");
-}
-
-function renderEditionOptions() {
-  const select = $("#editionSelect");
-  select.innerHTML = Object.entries(gameData?.editions || {}).map(([key, row]) => (
-    `<option value="${escapeHtml(key)}">${escapeHtml(row.label)}</option>`
-  )).join("");
-  select.onchange = () => renderClassOptions(select.value);
-}
-
-function renderMonthGrid() {
-  const monthText = isoDate(viewMonth).slice(0, 7);
-  $("#monthLabel").textContent = `${viewMonth.getFullYear()} 年 ${viewMonth.getMonth() + 1} 月`;
-  const firstWeekday = (viewMonth.getDay() + 6) % 7;
-  const daysInMonth = new Date(viewMonth.getFullYear(), viewMonth.getMonth() + 1, 0).getDate();
-  const raidDates = new Map(activityDays().map((row) => [row.date, row]));
-  const html = [];
-  for (let i = 0; i < firstWeekday; i += 1) html.push('<div class="day-cell muted"></div>');
-  for (let day = 1; day <= daysInMonth; day += 1) {
-    const date = `${monthText}-${String(day).padStart(2, "0")}`;
-    const meta = raidDates.get(date);
-    const clickable = isAdmin() || Boolean(meta);
-    html.push(`<button type="button" class="day-cell ${meta ? "raid" : ""} ${clickable ? "clickable" : ""}"
-      data-date="${escapeHtml(date)}" ${clickable ? "" : "disabled"}>
-      <div class="day-num">${day}</div>
-      ${meta
-        ? `<div class="day-tag">${escapeHtml(meta.title || "活动")}<br><span>${escapeHtml(meta.startTime || "")}</span></div>`
-        : (isAdmin() ? '<div class="day-tag add-hint">+ 新建</div>' : "")}
-    </button>`);
-  }
-  while ((html.length % 7) !== 0) html.push('<div class="day-cell muted"></div>');
-  $("#monthGrid").innerHTML = html.join("");
-  $$("#monthGrid .day-cell.clickable").forEach((node) => {
-    node.addEventListener("click", () => handleDayClick(node.dataset.date));
-  });
-}
-
-function handleDayClick(date) {
-  const activity = activityByDate(date);
-  if (isAdmin()) {
-    openActivityDialog(date, activity || null);
-    return;
-  }
-  if (activity) {
-    openSignupDialog(null, date);
-    return;
-  }
-  toast("请管理员登录后创建活动。", true);
-}
-
-function statusDot(status) {
-  const tone = gameData?.attendance?.[status]?.tone || "muted";
-  return `<span class="status-dot ${tone}" aria-hidden="true"></span>`;
-}
-
-function nameplateHtml(signup, dayMeta) {
-  const meta = classMeta(signup.classKey);
-  const day = dayMeta?.date;
-  const status = day ? (signup.days?.[day]?.status || "unknown") : "unknown";
-  return `<article class="nameplate" draggable="${isAdmin() ? "true" : "false"}"
-    data-signup-id="${escapeHtml(signup.id)}"
-    data-day="${escapeHtml(day || "")}"
-    style="--class-color:${meta.color}">
-    <img src="${escapeHtml(iconUrl(signup.classKey))}" alt="" loading="lazy">
-    <div>
-      <strong>${escapeHtml(signup.name)}</strong>
-      <small>${escapeHtml(editionLabel(signup.edition))} · ${statusDot(status)}${escapeHtml(attendanceLabel(status))}</small>
-    </div>
-    <span class="role-pill ${escapeHtml(signup.role)}">${escapeHtml(roleLabel(signup.role))}</span>
-  </article>`;
-}
-
-function renderActivityList() {
-  $("#campaignTitle").textContent = "活动列表";
-  $("#pageTitle").textContent = campaign().title || "团本活动签到";
-  const rows = activityDays();
-  $("#activityList").innerHTML = rows.length
-    ? rows.map((row) => `<button type="button" class="activity-card clickable" data-date="${escapeHtml(row.date)}">
-      <time>${escapeHtml(row.date)} ${escapeHtml(row.startTime || "")}</time>
-      <strong>${escapeHtml(row.title || "团本活动")}</strong>
-      <p class="muted">${escapeHtml(row.notes || (isAdmin() ? "点击编辑" : "点击报名"))}</p>
-    </button>`).join("")
-    : `<p class="muted">${isAdmin() ? "点击上方日历空白日期即可新建活动。" : "还没有活动，请等管理员创建后再报名。"}</p>`;
-  $$("#activityList .activity-card").forEach((node) => {
-    node.addEventListener("click", () => handleDayClick(node.dataset.date));
-  });
-}
-
-function renderDayColumns() {
-  const days = activityDays();
-  const rows = signups();
-  const stats = { yes: 0, late: 0, no: 0 };
-  rows.forEach((signup) => {
-    days.forEach((day) => {
-      const status = signup.days?.[day.date]?.status;
-      if (status && stats[status] !== undefined) stats[status] += 1;
-    });
-  });
-  $("#rosterStats").innerHTML = [
-    `<span>能来 ${stats.yes}</span>`,
-    `<span>迟到 ${stats.late}</span>`,
-    `<span>请假 ${stats.no}</span>`,
-    `<span>报名 ${rows.length}</span>`,
-  ].join("");
-  $("#dayColumns").innerHTML = days.length
-    ? days.map((day) => {
-      const plates = rows
-        .filter((signup) => ["yes", "late"].includes(signup.days?.[day.date]?.status))
-        .map((signup) => nameplateHtml(signup, day))
-        .join("");
-      return `<section class="day-column" data-day="${escapeHtml(day.date)}">
-        <h3>${escapeHtml(day.date)} ${escapeHtml(day.title || "")}</h3>
-        <button type="button" class="btn ghost mini-signup" data-date="${escapeHtml(day.date)}">在这天报名</button>
-        <div class="plate-stack">${plates || '<p class="muted">暂无人挂牌</p>'}</div>
-      </section>`;
-    }).join("")
-    : '<p class="muted">有活动日后，报名会挂在对应日期下面。</p>';
-  $$(".mini-signup").forEach((node) => {
-    node.addEventListener("click", () => openSignupDialog(null, node.dataset.date));
-  });
-  bindNameplateClicks();
-}
-
-function renderGroups() {
-  const grouping = campaign().grouping || {};
-  const groups = grouping.groups || [];
-  const hasGroups = groups.length > 0;
-  $("#groupPanel").hidden = !hasGroups && !isAdmin();
-  if (!hasGroups) {
-    $("#groupBoard").innerHTML = isAdmin() ? '<p class="muted">在「分团」里设置参数后点自动分团。</p>' : "";
-    $("#groupDeficits").innerHTML = "";
-    return;
-  }
-  $("#groupBoard").innerHTML = groups.map((group) => {
-    const assignments = (group.assignments || []).map((slot) => {
-      const signup = signups().find((row) => row.id === slot.signupId) || slot;
-      return `<div class="group-slot" data-group-id="${escapeHtml(group.id)}">${nameplateHtml({
-        id: slot.signupId,
-        name: signup.name || slot.name,
-        classKey: signup.classKey || slot.classKey,
-        role: slot.role,
-        edition: signup.edition || "retail",
-        days: signup.days || {},
-      })}</div>`;
-    }).join("");
-    return `<section class="group-card" data-group-id="${escapeHtml(group.id)}">
-      <h3>${escapeHtml(group.name)}</h3>
-      <div class="group-slots" data-drop-group="${escapeHtml(group.id)}">${assignments || '<div class="group-slot muted">空位</div>'}</div>
-    </section>`;
-  }).join("");
-  const deficits = grouping.deficits || [];
-  $("#groupDeficits").innerHTML = deficits.length
-    ? deficits.map((row) => `<div class="deficit-card">
-      <strong>${escapeHtml(row.groupName)} 缺口</strong><br>
-      职责：${escapeHtml(JSON.stringify(row.openRoles || {}))}；
-      职业：${escapeHtml((row.missingClasses || []).join("、")) || "无"}
-    </div>`).join("")
-    : "";
-  if (isAdmin()) bindDragAndDrop();
-}
-
-function refreshMineButton() {
-  const ids = Object.keys(readTokens());
-  const button = $("#openMine");
-  button.hidden = ids.length === 0;
-  if (ids.length) {
-    button.textContent = ids.length === 1 ? "我的报名" : `我的报名（${ids.length}）`;
-    button.onclick = () => openSignupDialog(ids[0]);
-  }
-}
-
-function renderAll() {
-  if (!monthSynced && campaign().month) {
-    viewMonth = parseMonth(campaign().month);
-    monthSynced = true;
-  }
-  refreshAdminChrome();
-  refreshMineButton();
-  renderMonthGrid();
-  renderActivityList();
-  renderDayColumns();
-  renderGroups();
-  hydrateGroupForm();
-}
-
-async function refreshDocument() {
-  documentState = await api("/api/document");
-  renderAll();
-}
-
-function bindNameplateClicks() {
-  $$(".nameplate").forEach((node) => {
-    node.addEventListener("click", () => openSignupDialog(node.dataset.signupId));
-  });
-}
-
-function openSignupDialog(signupId = null, preferDate = null) {
-  editingSignupId = signupId;
-  focusSignupDay = preferDate;
-  const form = $("#signupForm");
-  form.reset();
-  const edition = documentState?.settings?.defaultEdition || "retail";
-  $("#editionSelect").value = edition;
-  renderClassOptions(edition);
-  renderDayPickList(preferDate);
-  $("#deleteSignup").hidden = !signupId;
-  if (signupId) {
-    const row = signups().find((item) => item.id === signupId);
-    if (row) {
-      form.name.value = row.name;
-      form.edition.value = row.edition || edition;
-      renderClassOptions(form.edition.value);
-      form.classKey.value = row.classKey;
-      form.role.value = row.role;
-      applyDayPickValues(row.days || {});
+function select(event,{replace=false,management=false}={}){
+  const url=new URL('/',location.origin);
+  if(event){
+    url.searchParams.set('event',event.id);
+    if(!management){
+      if(queryId()===event.id)url.hash=location.hash;
+      else if(!signedIn&&verifiedLinks.has(event.id))url.hash='key='+verifiedLinks.get(event.id);
     }
-  } else if (preferDate) {
-    applyDayPickValues({ [preferDate]: { status: "yes" } });
+    selectedDay=event.date;
+    month=selectedDay.slice(0,7);
   }
-  $("#signupDialog").showModal();
+  if(url.href!==location.href){
+    access=null;
+    history[replace?'replaceState':'pushState'](null,'',url);
+    admin=signedIn&&!fragment().has('key');
+    ++revision;
+  }
+  selectedId=event?.id;
+  tab='roster';
 }
-
-function openActivityDialog(date, existing) {
-  if (!isAdmin()) {
-    $("#loginDialog").showModal();
+async function refresh({quiet=false,enter=false}={}){
+  const seq=++revision;
+  const data=await api('/api/document');
+  if(seq!==revision || (quiet && (document.querySelector('dialog[open],.team-dragging') || snapshot===JSON.stringify(data))))return;
+  events=data.events;
+  signedIn=data.isAdmin;
+  allowLogin=data.adminLoginAllowed;
+  selectedId=queryId();
+  const viaLink=fragment().has('key'), token=linkToken();
+  // 管理员也能从分享地址看到收件人的实际界面。
+  admin=signedIn&&!viaLink;
+  access=token&&data.access?.eventId===selectedId?{...data.access,token}:null;
+  if(access)verifiedLinks.set(selectedId,token);
+  else if(viaLink)verifiedLinks.delete(selectedId);
+  if(enter)tab=access?.kind==='edit'?'teams':'roster';
+  snapshot=JSON.stringify(data);
+  if(current()){
+    selectedDay=current().date;
+    month=selectedDay.slice(0,7);
+  }
+  render();
+}
+function render(){
+  hidePreview();
+  const calendar=$('#calendar'), detail=$('#detail'), sessions=$('#sessions');
+  calendar.hidden=!!selectedId;
+  detail.hidden=!selectedId;
+  sessions.hidden=true;
+  $('#nav').innerHTML=btn('home','活动日历','calendar','active')+btn('mine','我的报名','user');
+  $('#account').innerHTML=admin
+    ? btn('create','创建活动','plus','primary')+btn('logout','退出管理','logout','plain')
+    : signedIn?btn('manage','返回管理','shield','login')
+    : allowLogin?btn('login','管理员登录','shield','login'):'';
+  const e=current();
+  const heading=$('#heading');
+  if(!selectedId){
+    detail.replaceChildren();
+    sessions.replaceChildren();
+    const list=inMonth();
+    heading.innerHTML=`<h1>${monthText()}</h1>
+      <div id="summary"><span>${icon('calendar')} 本月共 <b>${list.length}</b> 场活动</span><i></i><span><em></em> ${list.filter(x=>x.open).length} 场开放报名</span></div>`;
+    renderCalendar(calendar,{month,events,today,admin,game,esc,counts,capacity,dateKey,dateLabel,owns,btn});
     return;
   }
-  $("#activityDate").value = date;
-  $("#activityDateLabel").textContent = `日期：${date}`;
-  $("#activityDialogTitle").textContent = existing ? "编辑活动" : "新建活动";
-  $("#activityTitle").value = existing?.title || "团本活动";
-  $("#activityTime").value = existing?.startTime || "19:30";
-  $("#activityNotes").value = existing?.notes || "";
-  $("#deleteActivity").hidden = !existing;
-  $("#activityDialog").showModal();
-  $("#activityTitle").focus();
-  $("#activityTitle").select();
+  calendar.replaceChildren();
+  heading.innerHTML=`${btn('home','返回月历','prev','back')}<h1>${e?dateLabel(e.date):'活动详情'}</h1>`;
+  if(!e){
+    detail.innerHTML=`<div class="blank">${icon('calendar')}<h2>活动已删除或链接无效</h2><p>请向管理员确认活动链接。</p>${btn('home','返回活动日历','prev')}</div>`;
+    return;
+  }
+  const list=events.filter(x=>x.date===e.date);
+  if(list.length>1){
+    sessions.hidden=false;
+    sessions.innerHTML=list.map(x=>`<button data-event="${esc(x.id)}" aria-pressed="${x.id===e.id}"><b>${x.startTime}</b>${esc(x.title)}</button>`).join('');
+  }
+  renderDetail(e);
+}
+function renderDetail(e){
+  const joined=counts(e), late=e.signups.filter(r=>r.status==='late').length;
+  const leave=e.signups.filter(r=>r.status==='no');
+  const mine=e.signups.filter(owns);
+  const {grouping:g}=e, edit=canEdit(e), join=canJoin(e)&&e.open;
+  const hint=!admin&&fragment().has('key')&&!granted(e)?'链接已失效或与本场不符，请向管理员索取新链接。'
+    : granted(e)&&edit?'可编辑本场活动、调整所有人的报名并分团。'
+    : granted(e)?'可管理自己的报名和查看分团结果。'
+    : e.open&&!join&&!mine.length?'请通过管理员分享的报名链接加入本场活动。':'';
+  const identity=admin?'管理员':edit?'协作编辑':granted(e)?'团员报名':'';
+  $('#detail').innerHTML=`<div class="eventHead">
+    <div class="eventTitle"><h2>${esc(e.title)}</h2><span class="state ${e.open?'open':''}"><i class="dot"></i>${e.open?'报名中':'已关闭'}</span>${identity?`<span class="accessTag ${edit?'editor':''}">${icon(edit?'shield':'user')}${identity}</span>`:''}</div>
+    <div class="buttons actions">${admin?btn('share','分享链接','share'):''}${join||(mine.length&&e.open)?btn(mine.length?'editMine':'signup',mine.length?'修改报名':'我要报名',mine.length?'edit':'plus',edit?'':'primary'):''}</div>
+    <div class="facts"><span>${icon('calendar')}${dateLabel(e.date)}</span><span>${icon('clock')}${esc(e.startTime)}</span><span>${icon('users')}${g.groupCount} 个团队</span><span>${game.editions[e.edition].label}　${raidType(e)}</span></div>
+    ${e.notes?`<p class="notes">${esc(e.notes)}</p>`:''}
+    ${hint?`<p class="permission">${hint}</p>`:''}
+    ${edit?`<div class="buttons adminTools">${tab==='roster'?btn('teams','管理分团','flag','primary'):''}${btn('edit','编辑活动','edit')}${admin?btn('toggle',e.open?'关闭报名':'重新开放','',e.open?'danger':'')+btn('sameDay','同日开团','plus'):''}</div>`:''}
+    </div>
+    <div class="tabs">
+      ${btn('roster','报名名单','users',tab==='roster'?'active':'')}
+      ${btn('teams','分团安排','flag',tab==='teams'?'active':'')}
+      <span class="totals">已报名 <b>${joined}</b> / ${capacity(e)} 人</span>
+    </div><div id="content"></div>`;
+  const root=$('#content');
+  if(tab==='teams'){
+    renderTeams(root,e,{canManage:edit,game,api,refresh,toast,esc,icon});
+    return;
+  }
+  root.innerHTML=`<div class="roles">${roles.map(role=>{
+    const members=e.signups.filter(r=>r.role===role&&r.status!=='no');
+    const goal=g.requirements.perGroup[role]*g.groupCount;
+    return `<section class="role ${role}"><div class="rolehead">
+      <span class="roleIcon">${icon(role)}</span>${game.roles[role].label}
+      <span class="tally"><b>${members.length}</b> / ${goal}</span></div>
+      <div class="progress"><div style="width:${Math.min(100,100*members.length/(goal||1))}%"></div></div>
+      <div class="members">${members.map(r=>member(r,e)).join('')}
+      ${goal>members.length?btn('signup','缺 '+(goal-members.length)+' 名'+game.roles[role].label,join?'plus':'','slot',`data-role="${role}" ${join?'':'disabled'}`):''}
+      </div></section>`;
+  }).join('')}</div>
+  <div class="exceptions">${late?`<span class="late">${icon('clock')}${late} 人迟到</span>`:''}
+  <span>请假 ${leave.length} 人</span>${leave.map(r=>member(r,e)).join('')}
+  ${mine.length&&join?btn('signup','添加其他角色','plus','plain'):''}</div>`;
+}
+function member(r,e){
+  const cl=game.classes[r.classKey], editable=e.open&&(canEdit(e)||owns(r));
+  const spec=specsFor(e,r.classKey).find(s=>s.key===r.specKey);
+  const title=cl?cl.name+(spec?' '+spec.name:''):'';
+  const tag=editable?'button':'div';
+  return `<${tag} class="member" ${editable?`data-signup="${esc(r.id)}"`:''} style="--class:${cl?.color||'#ccc'}">
+    ${cl?`<img src="/assets/specs/${spec?.icon||cl.icon}" alt="${title}" title="${title}">`:''}
+    <span><strong>${esc(r.name)}</strong><span class="specName">${spec?.name||cl?.name||''}</span>${r.note?`<small>${esc(r.note)}</small>`:''}</span>
+    ${editable?icon('edit'):''}${r.status==='late'?`<span class="late">${icon('clock')}迟到</span>`:''}</${tag}>`;
 }
 
-function renderDayPickList(preferDate = null) {
-  const host = $("#dayPickList");
-  const days = activityDays();
-  host.innerHTML = days.length
-    ? days.map((day) => `<div class="day-pick-row ${preferDate === day.date ? "focus" : ""}" data-date="${escapeHtml(day.date)}">
-      <span>${escapeHtml(day.date)} ${escapeHtml(day.title || "")}</span>
-      <select data-status>
-        <option value="yes">能来</option>
-        <option value="late">迟到</option>
-        <option value="no">请假</option>
-        <option value="unknown">未确定</option>
-      </select>
-    </div>`).join("")
-    : '<p class="muted">还没有活动日，请等管理员创建。</p>';
-}
-
-function applyDayPickValues(days) {
-  $$(".day-pick-row").forEach((row) => {
-    const status = days[row.dataset.date]?.status || "unknown";
-    row.querySelector("[data-status]").value = status;
-  });
-}
-
-function collectDayPicks() {
-  const days = {};
-  $$(".day-pick-row").forEach((row) => {
-    days[row.dataset.date] = { status: row.querySelector("[data-status]").value, note: "" };
-  });
-  return days;
-}
-
-function hydrateGroupForm() {
-  const grouping = campaign().grouping || {};
-  const req = grouping.requirements || {};
-  const per = req.perGroup || {};
-  $("#adminMode").value = String(grouping.mode || 10);
-  $("#adminGroupCount").value = grouping.groupCount || 2;
-  $("input[name='tank']").value = per.tank ?? 2;
-  $("input[name='healer']").value = per.healer ?? 2;
-  $("input[name='dps']").value = per.dps ?? 6;
-  $("#adminMandatory").value = (req.mandatoryClasses || []).join(",");
-}
-
-async function saveActivityFromDialog() {
-  const payload = {
-    date: $("#activityDate").value,
-    title: $("#activityTitle").value.trim() || "团本活动",
-    startTime: $("#activityTime").value.trim() || "19:30",
-    notes: $("#activityNotes").value.trim(),
+function show(title,content,submit,save,extra=''){
+  hidePreview();
+  modal.innerHTML=`<form>
+    <header><h2 id="modalTitle">${esc(title)}</h2>${btn('close','','close','plain','aria-label="关闭"')}</header>
+    <div class="fields">${content}</div><div class="error" role="alert"></div>
+    ${submit?`<footer>${extra}${btn('close','取消')}<button class="primary" type="submit">${submit}</button></footer>`:''}</form>`;
+  const form=modal.querySelector('form');
+  form.onsubmit=async ev=>{
+    ev.preventDefault();
+    if(!save || form.ariaBusy==='true')return;
+    const button=form.querySelector('[type=submit]');
+    form.ariaBusy='true';
+    button.disabled=true;
+    try{
+      await save(Object.fromEntries(new FormData(form)));
+    }catch(error){
+      if(modal.open)form.querySelector('.error').textContent=error.message;
+      else toast(error.message);
+    }finally{form.ariaBusy='false';button.disabled=false;}
   };
-  documentState = await api("/api/admin/activity-day", {
-    method: "POST",
-    body: JSON.stringify(payload),
-    admin: true,
-  });
-  $("#activityDialog").close();
-  toast("活动已保存。");
-  renderAll();
+  if(!modal.open)modal.showModal();
+  return form;
 }
-
-async function deleteCurrentActivity() {
-  const date = $("#activityDate").value;
-  if (!date) return;
-  documentState = await api(`/api/admin/activity-day/${encodeURIComponent(date)}`, {
-    method: "DELETE",
-    admin: true,
-  });
-  $("#activityDialog").close();
-  toast("活动已删除。");
-  renderAll();
+function login(){
+  show('管理员登录',`<p class="muted">登录后可创建活动、管理报名时间和编排团队。</p>
+    <label>管理员密钥<input type="password" autocomplete="current-password" name="secret" required autofocus placeholder="输入管理员密钥"></label>`,'登录',async body=>{
+      await api('/api/admin/login',{method:'POST',body});
+      modal.close();verifiedLinks.clear();
+      select(current(),{management:true,replace:true});
+      await refresh();toast('已进入管理模式');
+    });
 }
-
-async function saveGrouping() {
-  const payload = {
-    grouping: {
-      mode: Number($("#adminMode").value),
-      groupCount: Number($("#adminGroupCount").value),
-      requirements: {
-        perGroup: {
-          tank: Number($("input[name='tank']").value),
-          healer: Number($("input[name='healer']").value),
-          dps: Number($("input[name='dps']").value),
-        },
-        mandatoryClasses: $("#adminMandatory").value.split(",").map((item) => item.trim()).filter(Boolean),
-      },
-      groups: campaign().grouping?.groups || [],
-      unassigned: campaign().grouping?.unassigned || [],
-      deficits: campaign().grouping?.deficits || [],
-    },
-  };
-  documentState = await api("/api/admin/campaign", {
-    method: "PUT",
-    body: JSON.stringify(payload),
-    admin: true,
-  });
-  toast("分团参数已保存。");
-  renderAll();
+function editEvent(e,day=selectedDay){
+  const edition=e?.edition||'retail';
+  const form=show(e?'编辑活动':'创建活动',`
+    <label>活动标题<input required autofocus maxlength="120" name="title" value="${esc(e?.title)}" placeholder="例如：烈毒之渊英雄全通"></label>
+    <div class="pair"><label>开团日期<input name="date" type="date" required value="${e?.date||day}"></label>
+    <label>开团时间<input name="startTime" type="time" required value="${e?.startTime||'19:30'}"></label></div>
+    <div class="pair"><label>游戏版本<select name="edition">${Object.entries(game.editions).map(([k,v])=>`<option value="${k}" ${edition===k?'selected':''}>${v.label}</option>`).join('')}</select></label>
+    <label data-variant></label></div>
+    <div data-requirements></div>
+    <label>活动说明<textarea rows="2" name="notes" maxlength="500" placeholder="集合地点、开荒目标、装备要求等（选填）">${esc(e?.notes)}</textarea></label>`,
+    e?'保存修改':'创建并开放报名',async ({title,date,startTime,edition,difficulty,notes})=>{
+      const grouping=readRules();
+      const changed=!e||e.edition!==edition||JSON.stringify(grouping)!==initialRules;
+      const {event}=await api('/api/admin/events',{method:'POST',body:{
+        id:e?.id,title,date,startTime,edition,difficulty,notes,...(changed?{grouping}:{})
+      }});
+      modal.close();
+      if(!e)select(event);
+      await refresh();
+      if(!e)share(event);
+      else toast('活动已更新');
+    },e&&admin?btn('deleteEvent','删除活动','','danger'):'');
+  const readRules=bindRules(form,e,game,icon);
+  const initialRules=JSON.stringify(readRules());
 }
-
-async function runAutoGroup() {
-  documentState = await api("/api/admin/auto-group", { method: "POST", body: "{}", admin: true });
-  toast("已根据报名自动分团。");
-  $("#groupDialog").close();
-  renderAll();
-}
-
-function bindDragAndDrop() {
-  let draggedId = null;
-  $$(".nameplate[draggable='true']").forEach((node) => {
-    node.addEventListener("dragstart", () => { draggedId = node.dataset.signupId; });
-  });
-  $$("[data-drop-group]").forEach((zone) => {
-    zone.addEventListener("dragover", (event) => event.preventDefault());
-    zone.addEventListener("drop", async (event) => {
-      event.preventDefault();
-      if (!draggedId) return;
-      const grouping = structuredClone(campaign().grouping || {});
-      const groups = grouping.groups || [];
-      groups.forEach((group) => {
-        group.assignments = (group.assignments || []).filter((slot) => slot.signupId !== draggedId);
-      });
-      const target = groups.find((group) => group.id === zone.dataset.dropGroup);
-      const signup = signups().find((row) => row.id === draggedId);
-      if (target && signup) {
-        target.assignments = target.assignments || [];
-        target.assignments.push({
-          signupId: signup.id,
-          role: signup.role,
-          name: signup.name,
-          classKey: signup.classKey,
-        });
+function signup(e,row,preferred){
+  if(!e?.open)return toast('该活动已关闭报名');
+  const classes=game.editions[e.edition].classKeys;
+  let saved={};
+  try{saved=JSON.parse(localStorage.getItem('lastCharacter:'+e.edition))||{};}catch{}
+  const profile=row || (e.signups.some(r=>r.name===saved.name)?{}:saved);
+  const editingOther=row&&!owns(row);
+  const form=show(row?'修改报名':'报名参团',`
+    <div class="context"><b>${esc(e.title)}</b>${dateLabel(e.date)}　${e.startTime}　${game.editions[e.edition].label}　${raidType(e)}</div>
+    <label>角色名<input name="name" required autofocus maxlength="40" placeholder="请输入游戏内角色名" value="${esc(profile.name)}"></label>
+    <fieldset><legend>职业</legend><div class="classGrid">${classes.map(k=>{
+      const cl=game.classes[k];
+      return `<label class="choice" style="--ink:${cl.color}"><input type="radio" name="classKey" required value="${k}" ${profile.classKey===k?'checked':''}><span><img src="/assets/specs/${cl.icon}" alt="">${cl.name}</span></label>`;
+    }).join('')}</div></fieldset>
+    <fieldset><legend>专精与职责${preferred?'（招募'+game.roles[preferred].label+'）':''}</legend>
+      <div class="specGrid" id="specs"></div></fieldset>
+    <fieldset><legend>出席情况</legend><div class="choices">${Object.entries(statuses).map(([k,v])=>`<label class="choice"><input name="status" type="radio" value="${k}" ${(row?.status||'yes')===k?'checked':''}><span>${v}</span></label>`).join('')}</div></fieldset>
+    <label><span id="noteLabel"></span><input name="note" maxlength="300" value="${esc(row?.note)}"></label>
+    <small class="muted">${editingOther?'正在修改其他团员的报名记录。':'报名后可在当前浏览器的「我的报名」中修改或取消。'}</small>`,
+    row?'保存修改':'确认报名',async fields=>{
+      const spec=specsFor(e,fields.classKey).find(s=>s.key===fields.specKey);
+      if(!spec)throw new Error('请选择角色专精。');
+      const ids=tokens();
+      if(!editingOther){
+        try{localStorage.setItem(tokenKey,JSON.stringify(ids));}
+        catch{throw new Error('请允许这个站点保存浏览器数据，以便之后能修改报名。');}
       }
-      grouping.groups = groups;
-      documentState = await api("/api/admin/campaign", {
-        method: "PUT",
-        body: JSON.stringify({ grouping }),
-        admin: true,
-      });
-      toast("分团已手动调整并保存。");
-      renderAll();
-    });
-  });
-}
-
-async function bootstrap() {
-  const [data, bootstrapInfo] = await Promise.all([
-    fetch("/api/game-data").then((response) => response.json()),
-    api("/api/bootstrap").catch(() => ({})),
-  ]);
-  gameData = data;
-  renderEditionOptions();
-  renderClassOptions("retail");
-  refreshAdminChrome();
-  if (bootstrapInfo.adminSecretPlainOnce) {
-    toast(`首次管理员密钥：${bootstrapInfo.adminSecretPlainOnce}`);
+      const {signup:s}=await api('/api/signups',{method:'POST',body:{...fields,role:spec.role,id:row?.id,eventId:e.id},token:ids[row?.id]});
+      if(s.token){
+        localStorage.setItem(tokenKey,JSON.stringify({...tokens(),[s.id]:s.token}));
+        const {name,classKey,specKey}=s;
+        localStorage.setItem('lastCharacter:'+e.edition,JSON.stringify({name,classKey,specKey}));
+      }
+      modal.close();select(e);await refresh();toast(row?'报名已更新':'登记成功，可在「我的报名」中修改');
+    },row?btn('cancelSignup','取消报名','','danger',`data-id="${esc(row.id)}"`):'');
+  const fields=form.elements;
+  function renderSpecs(selected){
+    const specs=specsFor(e,fields.classKey.value);
+    $('#specs').innerHTML=specs.map(s=>`<label class="choice ${s.role}">
+      <input type="radio" name="specKey" value="${s.key}" required ${s.key===selected?'checked':''}>
+      <span><img src="/assets/specs/${s.icon}" alt="">${s.name}<small>${game.roles[s.role].label}</small></span></label>`).join('')
+      || '<small class="specEmpty">请先选择职业</small>';
   }
-  await refreshDocument();
-}
-
-$("#prevMonth").addEventListener("click", () => {
-  viewMonth = new Date(viewMonth.getFullYear(), viewMonth.getMonth() - 1, 1);
-  renderMonthGrid();
-});
-$("#nextMonth").addEventListener("click", () => {
-  viewMonth = new Date(viewMonth.getFullYear(), viewMonth.getMonth() + 1, 1);
-  renderMonthGrid();
-});
-$("#openSignup").addEventListener("click", () => openSignupDialog());
-$("#openAdmin").addEventListener("click", () => $("#loginDialog").showModal());
-$("#logoutAdmin").addEventListener("click", () => {
-  setAdminSecret("");
-  toast("已退出管理员。");
-  renderAll();
-});
-$("#openGroupTools").addEventListener("click", () => {
-  hydrateGroupForm();
-  $("#groupDialog").showModal();
-});
-$$("[data-close]").forEach((node) => node.addEventListener("click", () => node.closest("dialog")?.close()));
-
-$("#loginForm").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const secret = event.currentTarget.secret.value.trim();
-  try {
-    await api("/api/admin/login", {
-      method: "POST",
-      body: JSON.stringify({ secret }),
-      headers: { "X-Admin-Secret": secret },
-    });
-    setAdminSecret(secret);
-    $("#loginDialog").close();
-    toast("管理员已登录。点击日历空白格即可新建活动。");
-    renderAll();
-  } catch (error) {
-    toast(error.message, true);
+  function syncNote(){
+    const late=fields.status.value==='late';
+    $('#noteLabel').textContent=late?'迟到说明（必填）':'备注（选填）';
+    fields.note.required=late;
+    fields.note.placeholder=late?'例如：加班，预计 20:15 到':'有什么需要告知团长的？';
   }
-});
-
-$("#activityForm").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  try {
-    await saveActivityFromDialog();
-  } catch (error) {
-    toast(error.message, true);
-  }
-});
-$("#deleteActivity").addEventListener("click", () => deleteCurrentActivity().catch((error) => toast(error.message, true)));
-$("#saveGrouping").addEventListener("click", () => saveGrouping().catch((error) => toast(error.message, true)));
-$("#runAutoGroup").addEventListener("click", () => runAutoGroup().catch((error) => toast(error.message, true)));
-
-$("#signupForm").addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const form = event.currentTarget;
-  const payload = {
-    id: editingSignupId || undefined,
-    token: editingSignupId ? readTokens()[editingSignupId] : undefined,
-    name: form.name.value.trim(),
-    edition: form.edition.value,
-    classKey: form.classKey.value,
-    role: form.role.value,
-    days: collectDayPicks(),
+  form.onchange=ev=>{
+    if(ev.target.name==='classKey')renderSpecs();
+    if(ev.target.name==='status')syncNote();
   };
-  try {
-    const result = await api("/api/signups", {
-      method: "POST",
-      body: JSON.stringify(payload),
-      signupToken: payload.token,
-    });
-    saveToken(result.signup.id, result.signup.token);
-    toast(editingSignupId ? "报名已更新。" : "报名成功，可随时回来修改。");
-    $("#signupDialog").close();
-    await refreshDocument();
-  } catch (error) {
-    toast(error.message, true);
+  renderSpecs(profile.specKey);
+  syncNote();
+}
+function share(e){
+  const form=show('分享活动',`<div class="context"><b>${esc(e.title)}</b>${dateLabel(e.date)}　${e.startTime}</div>
+    <div class="pair">
+      <label class="choice"><input name="kind" value="signup" type="radio" checked><span>${icon('user')}报名链接</span></label>
+      <label class="choice"><input name="kind" value="edit" type="radio"><span>${icon('edit')}协作编辑链接</span></label>
+    </div>
+    <p class="muted" id="linkHint"></p>
+    <label>活动链接<input name="url" readonly placeholder="正在生成链接…"></label>`,'复制链接',async ()=>{
+    if(!form.elements.url.value)return;
+    try{await navigator.clipboard.writeText(form.elements.url.value);}
+    catch{
+      form.elements.url.select();
+      if(!document.execCommand('copy'))throw new Error('已选中链接，请手动复制。');
+    }
+    modal.close();toast('活动链接已复制');
+  },'<button type="button" class="danger" id="rotate">重置链接</button>');
+  const field=form.elements.url, copy=form.querySelector('[type=submit]'), reset=form.querySelector('#rotate');
+  async function generate(rotate=false){
+    const kind=form.elements.kind.value;
+    form.querySelector('#linkHint').textContent=kind==='edit'
+      ? '打开后直接进入分团安排，可修改本场需求、调整所有报名并分团。请只分享给排团人员。'
+      : e.open?'团员无需登录，可报名、修改自己的记录和查看分团结果。':'目前已关闭报名，重新开放后可用此链接报名。';
+    form.querySelector('.error').textContent='';
+    field.value='';
+    copy.disabled=reset.disabled=true;
+    for(const input of form.elements.kind)input.disabled=true;
+    try{
+      const {token}=await api('/api/admin/links',{method:'POST',body:{eventId:e.id,kind,rotate}});
+      const url=new URL('/',location.origin);
+      url.searchParams.set('event',e.id);
+      url.hash='key='+token;
+      field.value=url.href;
+      copy.disabled=false;
+      if(rotate)form.querySelector('#linkHint').textContent='旧链接已失效，请复制新链接。';
+    }catch(err){
+      form.querySelector('.error').textContent=err.message;
+    }finally{
+      reset.disabled=false;
+      for(const input of form.elements.kind)input.disabled=false;
+    }
   }
-});
-
-$("#deleteSignup").addEventListener("click", async () => {
-  if (!editingSignupId) return;
-  const token = readTokens()[editingSignupId];
-  try {
-    await api(`/api/signups/${encodeURIComponent(editingSignupId)}?token=${encodeURIComponent(token || "")}`, {
-      method: "DELETE",
-      signupToken: token,
-    });
-    const tokens = readTokens();
-    delete tokens[editingSignupId];
-    localStorage.setItem(TOKEN_KEY, JSON.stringify(tokens));
-    $("#signupDialog").close();
-    toast("已删除报名。");
-    await refreshDocument();
-  } catch (error) {
-    toast(error.message, true);
+  field.onclick=()=>field.select();
+  form.onchange=()=>generate();
+  reset.onclick=()=>{
+    if(confirm('重置后，已分享的本类链接将立即失效。确定重置？'))generate(true);
+  };
+  generate();
+}
+function showMine(list){
+  const rows=list.flatMap(e=>e.signups.filter(owns).map(r=>`<button class="myRow" data-mine="${esc(r.id)}" data-eid="${e.id}">
+    <span><b>${esc(e.title)}</b><small>${e.date}　${e.startTime}</small></span>
+    <span>${esc(r.name)}<small>${statuses[r.status]}　${e.open?'编辑':'已关闭'}</small></span>${icon('next')}</button>`));
+  show('我的报名',rows.join('')||'<p class="muted">这个浏览器还没有保存报名记录。打开管理员分享的报名链接即可登记。</p>');
+}
+function chooseDay(day){
+  const first=events.find(e=>e.date===day);
+  if(first)return openEvent(first);
+  if(admin)return editEvent(null,day);
+  show(dateLabel(day),'<p class="muted">当天没有安排活动。</p>');
+}
+async function openEvent(e){
+  modal.close();select(e);
+  if(fragment().has('key'))await refresh({enter:true});
+  else render();
+  window.scrollTo(0,0);
+}
+async function action(el){
+  const e=current(), d=el.dataset;
+  if(d.event)return openEvent(events.find(x=>x.id===d.event));
+  if(d.date)return chooseDay(d.date);
+  if(d.signup)return signup(e,e.signups.find(x=>x.id===d.signup));
+  if(d.mine){
+    const target=events.find(x=>x.id===d.eid);
+    await openEvent(target);
+    if(target.open)signup(target,target.signups.find(x=>x.id===d.mine));
+    return;
   }
+  switch(d.action){
+    case 'close':modal.close();break;
+    case 'home':select(null);render();window.scrollTo(0,0);break;
+    case 'mine':showMine(events);break;
+    case 'editMine':{
+      const my=e.signups.filter(owns);
+      if(my.length===1)signup(e,my[0]);else showMine([e]);
+      break;
+    }
+    case 'login':login();break;
+    case 'manage':select(e,{management:true,replace:true});await refresh();break;
+    case 'logout':await api('/api/admin/logout',{method:'POST'});verifiedLinks.clear();await refresh();toast('已退出管理模式');break;
+    case 'prev':case 'next':case 'today':{
+      const date=new Date(month+'-01T12:00');
+      date.setMonth(date.getMonth()+(d.action==='prev'?-1:1));
+      selectedDay=d.action==='today'?today:dateKey(date);
+      month=selectedDay.slice(0,7);
+      render();break;
+    }
+    case 'create':case 'sameDay':editEvent();break;
+    case 'edit':editEvent(e);break;
+    case 'share':share(e);break;
+    case 'signup':signup(e,null,d.role);break;
+    case 'teams':case 'roster':tab=d.action;renderDetail(e);break;
+    case 'toggle':
+      if(e.open&&!confirm('关闭后将保留名单和分团结果，团员暂时不能报名、修改或取消。确定关闭？'))return;
+      await api('/api/admin/events',{method:'POST',body:{id:e.id,open:!e.open}});
+      await refresh();toast(e.open?'已关闭报名':'报名已重新开放');break;
+    case 'deleteEvent':
+      if(!confirm('确定删除这场活动及其全部报名和分团记录？删除后无法恢复。'))return;
+      await api('/api/admin/events/'+e.id,{method:'DELETE'});
+      modal.close();select(null,{replace:true});await refresh();toast('活动已删除');break;
+    case 'cancelSignup':{
+      if(!confirm('确定取消这个角色的报名？'))return;
+      const saved=tokens();
+      await api(`/api/signups/${d.id}?eventId=${e.id}`,{method:'DELETE',token:saved[d.id]});
+      delete saved[d.id];localStorage.setItem(tokenKey,JSON.stringify(saved));
+      modal.close();await refresh();toast('已取消报名');break;
+    }
+  }
+}
+document.addEventListener('click',ev=>{
+  if(ev.target.closest('a.brand')&&!ev.ctrlKey&&!ev.metaKey&&!ev.shiftKey&&!ev.altKey){
+    ev.preventDefault();
+    select(null);render();window.scrollTo(0,0);return;
+  }
+  const el=ev.target.closest('button[data-action],button[data-date],[data-event],button[data-signup],button[data-mine]');
+  if(!el||el.disabled)return;
+  action(el).catch(err=>{
+    if(modal.open)modal.querySelector('.error').textContent=err.message;
+    else toast(err.message);
+  });
 });
-
-bootstrap().catch((error) => toast(error.message, true));
+async function init(){
+  try{
+    game=await api('/game-data.json');
+    await refresh({enter:true});
+    window.addEventListener('popstate',()=>{
+      document.querySelectorAll('dialog[open]').forEach(d=>d.close());
+      tab='roster';access=null;
+      refresh({enter:true}).catch(err=>toast(err.message));
+    });
+    setInterval(()=>{
+      if(!document.hidden&&!document.querySelector('dialog[open],.team-dragging'))
+        refresh({quiet:true}).catch(()=>{});
+    },20000);
+  }catch{
+    $('#calendar').hidden=false;
+    $('#calendar').innerHTML='<p class="empty">暂时无法读取活动，请刷新页面重试。</p>';
+  }
+}
+init();
