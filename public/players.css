@@ -1,0 +1,168 @@
+/* Player cards share the same detail popup in the roster and the team board. */
+.player-card {--tint:color-mix(in srgb,var(--class),white 20%);position:relative;flex-wrap:nowrap}
+.player-face {position:relative;flex:none;display:block}
+.player-face img,.player-face picture {display:block}
+.player-card .player-text {flex:1;min-width:0;overflow-wrap:anywhere}
+.player-card .player-text b {color:var(--tint);font-size:14px;font-weight:600}
+.player-spec,.player-switch {font-size:12px;color:var(--mute);line-height:1.5}
+.member .player-spec {margin-left:6px}
+.team-member .player-spec,.player-card .player-switch {display:block}
+.player-card .player-switch {color:#acccde}
+.player-note {display:inline-flex;align-items:center;gap:3px;font-size:12px;color:#aec5df;flex:none}
+.player-note.is-late,.attendance-late {color:#ffc16c}
+.attendance-no {color:#fba89d}
+.attendance-yes {color:#82d4b1}
+.player-note .icon {width:14px;height:14px}
+.event-notes {grid-column:1/-1;min-width:0}
+.expand-notes,.expand-notes[hidden] {display:none}
+.player-role,.player-alt-flag,.face-grip,.tap-hint {display:none}
+.team-member:not(:has(.row-grip)) {cursor:pointer}
+.player-pop {
+  position:fixed;z-index:40;width:min(282px,calc(100vw - 16px));max-height:calc(100dvh - 16px);
+  overflow:auto;overscroll-behavior:contain;padding:13px 14px;color:#f1e9d8;font-size:13px;
+  border:1px solid #bc9358;border-radius:7px;background:linear-gradient(140deg,#1c3045,#101c2c 70%);
+  box-shadow:0 9px 30px #0009,inset 0 0 0 2px #0d1725;overflow-wrap:anywhere
+}
+.player-pop:not(.pinned) {pointer-events:none}
+.player-pop header {display:flex;align-items:center;gap:10px;border-bottom:1px solid #344a61;padding-bottom:10px;margin-bottom:8px}
+.player-pop.pinned header {padding-right:24px}
+.player-pop header b {font-size:15px;color:#f1d398}
+.player-pop header>div {min-width:0}
+.player-pop header img {flex:none}
+.player-pop header small {display:block;font-size:12px;margin-top:1px}
+.player-pop img {width:34px;height:34px;border-radius:4px;border:1px solid #b39055}
+.player-pop .talent-line {display:grid;align-items:center;grid-template-columns:45px 21px minmax(0,1fr) auto;gap:7px;min-height:28px}
+.talent-line>span:first-child {color:var(--mute);font-size:12px}
+.talent-line img {width:21px;height:21px;border-color:#536880}
+.talent-line strong {font-weight:500}
+.player-pop p {margin-top:8px;padding:8px 10px;background:#07132199;border-radius:4px;line-height:1.65;white-space:pre-wrap}
+.player-pop p .icon {width:14px;height:14px;margin:0 6px 2px 0}
+.pop-close {position:absolute;top:4px;right:4px;padding:9px}
+.pop-action {width:100%;margin-top:10px;color:#ffdf9e;border-color:#836a45}
+#modal legend small {margin-left:10px;font-size:12px}
+#altSpecs .choice .icon {width:14px;height:14px;stroke-width:3;display:none}
+#altSpecs input:checked+span .icon {display:block}
+#modal .specGrid .choice span {gap:4px}
+#modal .specGrid .choice:has(:focus-visible) span {outline:2px solid var(--gold);outline-offset:1px}
+#modal .specGrid {grid-template-columns:repeat(auto-fit,minmax(min(100%,110px),1fr))}
+@media(max-width:970px){
+  .player-card .player-text b {font-size:13px}
+  .member .player-spec {display:block;margin:0}
+  .player-note span {display:none}
+}
+@media(max-width:700px){
+  .wrap {width:calc(100% - 20px)}
+  #heading:has(.back) {display:flex;align-items:center;gap:12px;padding:14px 3px}
+  #heading:has(.back) h1 {font-size:21px;letter-spacing:1px}
+  #heading .back {margin:0;min-height:32px;font-size:13px}
+  .eventHead {grid-template-columns:minmax(0,1fr);gap:7px;padding:11px}
+  .eventHead:has(.accessTag.editor):not(:has([data-action=toggle])) {grid-template-columns:minmax(0,1fr) auto}
+  .eventHead:has(.accessTag.editor):not(:has([data-action=toggle])) .adminTools {grid-column:2;grid-row:3}
+  .eventHead:has(.accessTag) .permission {display:none}
+  .eventHead .eventTitle {grid-column:1/-1}
+  .eventHead .notes:not(.expanded) {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+  .event-notes {display:flex;align-items:flex-start;gap:6px}
+  .expand-notes:not([hidden]) {display:flex;min-height:35px;flex:none;padding:0 3px;font-size:12px;color:#e9c786}
+  .eventTitle {gap:5px 9px}
+  .eventTitle h2 {font-size:19px;letter-spacing:.3px}
+  .eventHead .state {padding:2px 7px}
+  .accessTag,.permission,.notes {font-size:12px;line-height:1.55}
+  .eventHead .facts {grid-row:2;gap:6px 12px;font-size:12px}
+  .facts span:first-child {display:none}
+  .facts span:last-child {padding-left:9px}
+  .facts span {gap:4px}
+  .facts svg {width:14px;height:14px}
+  .adminTools {gap:5px}
+  .adminTools button {font-size:12px;padding:5px 7px;min-height:34px;gap:4px}
+  .adminTools [data-action=teams] {display:none}
+  .eventHead .actions {width:100%;gap:6px}
+  .actions button {flex:1;justify-content:center}
+  .tabs {height:43px;gap:12px;padding:0 11px}
+  .tabs button {font-size:13px;white-space:nowrap;padding:0}
+  .tabs button .icon {display:none}
+  .totals {font-size:12px}
+  .totals b {font-size:15px}
+  #content {padding:0 9px 12px;--across:4}
+  .roles {grid-template-columns:minmax(0,1fr);gap:14px;padding:12px 0}
+  .rolehead {font-size:14px}
+  .roleIcon {width:22px;height:22px}
+  .progress {height:2px;margin:6px 0 8px}
+  .team-board {grid-template-columns:minmax(0,1fr);gap:10px;margin-top:10px}
+  .team-view {padding-top:11px}
+  .team-card {padding:0 7px 8px}
+  .team-heading {margin:0 -7px;padding:8px 10px}
+  .team-counts {padding:8px 1px;gap:5px}
+  .team-counts>span,.team-role {gap:3px}
+  .team-counts>span,.team-counts .team-role {font-size:12px}
+  .team-heading h3,.team-toolbar strong {font-size:14px}
+  .team-toolbar,.team-toolbar>div {gap:6px 10px}
+  .team-buttons {width:100%}
+  .team-buttons button {flex:1;padding:5px 6px;gap:4px;min-height:36px}
+  .team-plan {margin:8px 0 4px;gap:6px;padding:7px 8px}
+  .team-plan>div:first-child {font-size:12px;gap:3px 8px}
+  .team-plan>div:first-child:has(span+span)>:is(strong,span:first-of-type) {display:none}
+  .team-supply .team-stat {display:flex;align-items:center;gap:3px;font-size:11px}
+  .team-supply .team-stat :is(strong,small,span:last-child) {font-size:12px}
+  .team-stat .team-role {font-size:0;gap:0}
+  .team-stat .team-role svg {width:14px;height:14px}
+  .team-stat strong {white-space:nowrap}
+  .team-stat:first-child {padding-left:0}
+  .team-rule>span:first-child {display:none}
+  .team-rule,.team-view .muted {font-size:12px}
+  .tap-hint {display:block}
+  .team-target,.team-complete,.team-gap {padding:2px 0;margin-top:6px;text-align:left;border:none}
+  .team-target {display:none}
+  .team-card:has(.team-stack:empty) .team-target {display:block;text-align:center;border:1px dashed #415a73;padding:8px}
+  .members,.team-stack {display:grid;grid-template-columns:repeat(var(--across),minmax(0,1fr));gap:5px}
+  .player-card,.exceptions .player-card,.team-member.team-flying,button.team-member.team-flying:hover {
+    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;
+    width:100%;min-width:0;height:66px;min-height:66px;padding:5px 1px 3px;
+    border:1px solid #304458;border-radius:5px;text-align:center;
+  }
+  .player-card:not(.team-flying):not(.team-exchange) {
+    background:linear-gradient(155deg,color-mix(in srgb,var(--class) 11%,#142335),#111e2d 80%);
+  }
+  .player-card[aria-expanded=true] {border-color:#dbb473;box-shadow:inset 0 0 0 1px #d2a15a66}
+  .player-card .player-face img {width:31px;height:31px;border:1px solid var(--class);border-radius:5px}
+  .player-card .player-role {
+    position:absolute;right:-8px;bottom:-2px;display:grid;place-items:center;
+    width:18px;height:18px;background:#09121f;border-radius:50%;border:1px solid currentColor
+  }
+  .player-role .icon {height:12px;width:12px}
+  .player-card .player-text {display:block;flex:none;width:100%;max-width:100%}
+  .player-card .player-text b {font-size:12px;line-height:18px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .player-card .player-spec,.player-card .player-switch,.player-card>.icon,.player-card>.team-role,.player-card .row-grip {display:none}
+  .player-card .player-note,.player-card .player-alt-flag {display:flex;position:absolute;top:3px;right:3px}
+  .player-card .player-alt-flag {left:3px;right:auto;color:#98cbe5}
+  .player-note .icon,.player-alt-flag .icon {width:12px;height:12px;stroke-width:2.4}
+  .player-card .face-grip {display:block;position:absolute;inset:-5px -7px;background:none;width:auto;height:auto;touch-action:none}
+  .face-grip::after {display:none}
+  .team-insert {height:66px}
+  .team-insert::before,.team-insert::after {display:none}
+  .team-flying[data-landing]::after {font-size:10px;max-width:calc(100% + 12px);padding:2px 3px}
+  .slot {min-height:66px;flex-direction:column;gap:1px;font-size:11px;padding:4px;white-space:normal}
+  .exceptions {gap:6px;padding-top:10px}
+  .exceptions .player-card {width:calc((100% - 18px)/4)}
+  .exceptions .plain {font-size:12px}
+  #modal .specGrid {grid-template-columns:repeat(2,minmax(0,1fr))}
+  #modal:has(.classGrid) input[type=text],#modal:has(.classGrid) input:not([type]) {font-size:16px}
+  #modal form:has(.classGrid) .fields {gap:9px}
+  #modal .choice span,#modal .specGrid .choice span {min-height:38px}
+  #modal form:has(.classGrid) legend {margin-bottom:5px}
+  #modal form:has(.classGrid) .context {font-size:12px}
+  #modal form:has(.classGrid) .context b {font-size:13px}
+}
+@media(max-width:359px){
+  #content {--across:3}
+  .tabs {gap:7px}
+  .team-supply .team-stat {flex-wrap:wrap}
+  .team-supply .team-stat span:last-child {width:100%}
+  .totals {font-size:11px}
+  .team-counts .team-role {font-size:0}
+  #modal .specGrid .choice img {width:17px}
+  #modal .specGrid .choice span {font-size:12px}
+  .bar {gap:4px}
+  nav button,#account button {padding-inline:5px}
+}
+@media(min-width:481px) and (max-width:600px){#content {--across:5}}
+@media(min-width:601px) and (max-width:700px){#content {--across:6}}

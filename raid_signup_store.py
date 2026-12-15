@@ -176,7 +176,9 @@ def _public(event):
 
 def _public_signup(row):
     fields = ("id", "name", "classKey", "specKey", "role", "status", "note")
-    return {key: row.get(key, "") for key in fields}
+    public = {key: row.get(key, "") for key in fields}
+    public["altSpecKeys"] = row.get("altSpecKeys", [])
+    return public
 
 
 def issue_link(payload):
@@ -211,12 +213,32 @@ def load_document(link=""):
                 access = {"eventId": event["id"], "kind": kind}
             events.append(_public(event))
     return {"events": sorted(events, key=lambda event: (event["date"], event["startTime"])),
-            "access": access}
+            "access": access, "supportsAltSpecs": True}
 
 
 def _valid_spec(edition, cls, spec_key, role):
     return any(spec["key"] == spec_key and spec["role"] == role
                for spec in GAME["editions"][edition]["specs"].get(cls, []))
+
+
+def _alternate_specs(edition, cls, primary):
+    return {spec["key"] for spec in GAME["editions"][edition]["specs"].get(cls, [])
+            if spec["key"] != primary}
+
+
+def _signup_alternates(payload, previous, edition, cls, primary):
+    allowed = _alternate_specs(edition, cls, primary)
+    if "altSpecKeys" not in payload:
+        # Older clients omit this field. Only an explicit [] clears compatible choices.
+        if previous and previous["classKey"] == cls:
+            return [key for key in previous.get("altSpecKeys", []) if key in allowed]
+        return []
+    keys = payload["altSpecKeys"]
+    if not isinstance(keys, list) or any(not isinstance(k, str) or k not in allowed for k in keys):
+        raise ValueError("副天赋只能选择当前版本该职业的其他专精。")
+    if len(keys) != len(set(keys)):
+        raise ValueError("副天赋不能重复选择。")
+    return keys
 
 
 def upsert_event(payload, *, admin=False, link=""):
@@ -253,6 +275,8 @@ def upsert_event(payload, *, admin=False, link=""):
                 if cls not in GAME["editions"][edition]["classKeys"] or (
                         row.get("specKey") and not _valid_spec(edition, cls, row["specKey"], row["role"])):
                     raise Conflict("报名名单里有该版本不支持的职业或专精，请先调整报名。")
+                if not _alternate_specs(edition, cls, row.get("specKey")).issuperset(row.get("altSpecKeys", [])):
+                    raise Conflict("报名名单里有该版本不支持的副天赋，请先调整报名。")
         opened = payload.get("open", event.get("open", True))
         if not isinstance(opened, bool):
             raise ValueError("请指定报名状态。")
@@ -344,6 +368,7 @@ def upsert_signup(payload, token="", *, admin=False, link=""):
         spec = _text(payload.get("specKey", ""), 50)
         if not _valid_spec(event["edition"], cls, spec, role):
             raise ValueError("请先选择职业，再选择与职责相符的专精。")
+        alternates = _signup_alternates(payload, row, event["edition"], cls, spec)
         status = payload.get("status")
         if status not in ("yes", "late", "no"):
             raise ValueError("请选择出席状态。")
@@ -354,7 +379,8 @@ def upsert_signup(payload, token="", *, admin=False, link=""):
             token = secrets.token_urlsafe(24)
             row = {"id": secrets.token_urlsafe(12), "tokenHash": _digest(token)}
             event["signups"].append(row)
-        row.update(name=name, classKey=cls, specKey=spec, role=role, status=status, note=note)
+        row.update(name=name, classKey=cls, specKey=spec, altSpecKeys=alternates,
+                   role=role, status=status, note=note)
         _refresh_board(event)
     result = _public_signup(row)
     if token and secrets.compare_digest(_digest(token), row["tokenHash"]):

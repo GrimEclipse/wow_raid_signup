@@ -1,3 +1,4 @@
+import {playersFor,hidePlayer} from './players.js';
 import {renderCalendar,hidePreview} from './calendar.js';
 import {icon} from './icons.js';
 import {renderTeams} from './teams.js';
@@ -31,7 +32,7 @@ const inMonth = () => events.filter(e=>e.date.startsWith(month));
 const monthText = () => `${month.slice(0,4)} 年 ${+month.slice(5)} 月`;
 // 只在当前页面内记住经过验证的场次。重进原场时服务端仍须重新验权。
 const verifiedLinks=new Map();
-let access=null, allowLogin=true, signedIn=false;
+let access=null, allowLogin=true, signedIn=false, supportsAltSpecs=false;
 const fragment=()=>new URLSearchParams(location.hash.slice(1));
 function linkToken(){
   const value=fragment().get('key');
@@ -84,6 +85,7 @@ async function refresh({quiet=false,enter=false}={}){
   const data=await api('/api/document');
   if(seq!==revision || (quiet && (document.querySelector('dialog[open],.team-dragging') || snapshot===JSON.stringify(data))))return;
   events=data.events;
+  supportsAltSpecs=data.supportsAltSpecs===true;
   signedIn=data.isAdmin;
   allowLogin=data.adminLoginAllowed;
   selectedId=queryId();
@@ -103,6 +105,7 @@ async function refresh({quiet=false,enter=false}={}){
 }
 function render(){
   hidePreview();
+  hidePlayer();
   const calendar=$('#calendar'), detail=$('#detail'), sessions=$('#sessions');
   calendar.hidden=!!selectedId;
   detail.hidden=!selectedId;
@@ -137,6 +140,7 @@ function render(){
   renderDetail(e);
 }
 function renderDetail(e){
+  hidePlayer();
   const joined=counts(e), late=e.signups.filter(r=>r.status==='late').length;
   const leave=e.signups.filter(r=>r.status==='no');
   const mine=e.signups.filter(owns);
@@ -150,7 +154,8 @@ function renderDetail(e){
     <div class="eventTitle"><h2>${esc(e.title)}</h2><span class="state ${e.open?'open':''}"><i class="dot"></i>${e.open?'报名中':'已关闭'}</span>${identity?`<span class="accessTag ${edit?'editor':''}">${icon(edit?'shield':'user')}${identity}</span>`:''}</div>
     <div class="buttons actions">${admin?btn('share','分享链接','share'):''}${join||(mine.length&&e.open)?btn(mine.length?'editMine':'signup',mine.length?'修改报名':'我要报名',mine.length?'edit':'plus',edit?'':'primary'):''}</div>
     <div class="facts"><span>${icon('calendar')}${dateLabel(e.date)}</span><span>${icon('clock')}${esc(e.startTime)}</span><span>${icon('users')}${g.groupCount} 个团队</span><span>${game.editions[e.edition].label}　${raidType(e)}</span></div>
-    ${e.notes?`<p class="notes">${esc(e.notes)}</p>`:''}
+    ${e.notes?`<div class="event-notes"><p class="notes" id="eventNotes">${esc(e.notes)}</p>
+      <button type="button" class="plain expand-notes" hidden aria-controls="eventNotes" aria-expanded="false">展开</button></div>`:''}
     ${hint?`<p class="permission">${hint}</p>`:''}
     ${edit?`<div class="buttons adminTools">${tab==='roster'?btn('teams','管理分团','flag','primary'):''}${btn('edit','编辑活动','edit')}${admin?btn('toggle',e.open?'关闭报名':'重新开放','',e.open?'danger':'')+btn('sameDay','同日开团','plus'):''}</div>`:''}
     </div>
@@ -159,11 +164,31 @@ function renderDetail(e){
       ${btn('teams','分团安排','flag',tab==='teams'?'active':'')}
       <span class="totals">已报名 <b>${joined}</b> / ${capacity(e)} 人</span>
     </div><div id="content"></div>`;
+  const expand=$('.expand-notes');
+  if(expand){
+    const notes=$('#eventNotes');
+    const measure=()=>{
+      if(!notes.isConnected){observer.disconnect();return;}
+      if(expand.getAttribute('aria-expanded')==='false')expand.hidden=notes.scrollHeight<=notes.clientHeight+1;
+    };
+    const observer=new ResizeObserver(measure);
+    observer.observe(notes);
+    expand.onclick=()=>{
+      const open=expand.getAttribute('aria-expanded')!=='true';
+      expand.setAttribute('aria-expanded',open);
+      expand.textContent=open?'收起':'展开';
+      notes.classList.toggle('expanded',open);
+    };
+    measure();
+  }
   const root=$('#content');
+  const players=playersFor(e,game,esc);
   if(tab==='teams'){
-    renderTeams(root,e,{canManage:edit,game,api,refresh,toast,esc,icon});
+    renderTeams(root,e,{canManage:edit,game,api,refresh,toast,esc,icon,players});
     return;
   }
+  const editable=r=>e.open&&(edit||owns(r));
+  const member=r=>players.card(r,{editable:editable(r)});
   root.innerHTML=`<div class="roles">${roles.map(role=>{
     const members=e.signups.filter(r=>r.role===role&&r.status!=='no');
     const goal=g.requirements.perGroup[role]*g.groupCount;
@@ -171,27 +196,19 @@ function renderDetail(e){
       <span class="roleIcon">${icon(role)}</span>${game.roles[role].label}
       <span class="tally"><b>${members.length}</b> / ${goal}</span></div>
       <div class="progress"><div style="width:${Math.min(100,100*members.length/(goal||1))}%"></div></div>
-      <div class="members">${members.map(r=>member(r,e)).join('')}
+      <div class="members">${members.map(member).join('')}
       ${goal>members.length?btn('signup','缺 '+(goal-members.length)+' 名'+game.roles[role].label,join?'plus':'','slot',`data-role="${role}" ${join?'':'disabled'}`):''}
       </div></section>`;
   }).join('')}</div>
   <div class="exceptions">${late?`<span class="late">${icon('clock')}${late} 人迟到</span>`:''}
-  <span>请假 ${leave.length} 人</span>${leave.map(r=>member(r,e)).join('')}
+  <span>请假 ${leave.length} 人</span>${leave.map(member).join('')}
   ${mine.length&&join?btn('signup','添加其他角色','plus','plain'):''}</div>`;
-}
-function member(r,e){
-  const cl=game.classes[r.classKey], editable=e.open&&(canEdit(e)||owns(r));
-  const spec=specsFor(e,r.classKey).find(s=>s.key===r.specKey);
-  const title=cl?cl.name+(spec?' '+spec.name:''):'';
-  const tag=editable?'button':'div';
-  return `<${tag} class="member" ${editable?`data-signup="${esc(r.id)}"`:''} style="--class:${cl?.color||'#ccc'}">
-    ${cl?`<img src="/assets/specs/${spec?.icon||cl.icon}" alt="${title}" title="${title}">`:''}
-    <span><strong>${esc(r.name)}</strong><span class="specName">${spec?.name||cl?.name||''}</span>${r.note?`<small>${esc(r.note)}</small>`:''}</span>
-    ${editable?icon('edit'):''}${r.status==='late'?`<span class="late">${icon('clock')}迟到</span>`:''}</${tag}>`;
+  players.bind(root,'编辑报名',r=>editable(r)?()=>signup(e,r):null);
 }
 
 function show(title,content,submit,save,extra=''){
   hidePreview();
+  hidePlayer();
   modal.innerHTML=`<form>
     <header><h2 id="modalTitle">${esc(title)}</h2>${btn('close','','close','plain','aria-label="关闭"')}</header>
     <div class="fields">${content}</div><div class="error" role="alert"></div>
@@ -261,34 +278,52 @@ function signup(e,row,preferred){
       const cl=game.classes[k];
       return `<label class="choice" style="--ink:${cl.color}"><input type="radio" name="classKey" required value="${k}" ${profile.classKey===k?'checked':''}><span><img src="/assets/specs/${cl.icon}" alt="">${cl.name}</span></label>`;
     }).join('')}</div></fieldset>
-    <fieldset><legend>专精与职责${preferred?'（招募'+game.roles[preferred].label+'）':''}</legend>
+    <fieldset><legend>主天赋${preferred?'（招募'+game.roles[preferred].label+'）':''}<small>分团按主天赋确定职责</small></legend>
       <div class="specGrid" id="specs"></div></fieldset>
+    <fieldset id="altField" hidden><legend>副天赋<small>可多选，仅供团长参考</small></legend>
+      <div class="specGrid" id="altSpecs"></div></fieldset>
     <fieldset><legend>出席情况</legend><div class="choices">${Object.entries(statuses).map(([k,v])=>`<label class="choice"><input name="status" type="radio" value="${k}" ${(row?.status||'yes')===k?'checked':''}><span>${v}</span></label>`).join('')}</div></fieldset>
     <label><span id="noteLabel"></span><input name="note" maxlength="300" value="${esc(row?.note)}"></label>
     <small class="muted">${editingOther?'正在修改其他团员的报名记录。':'报名后可在当前浏览器的「我的报名」中修改或取消。'}</small>`,
     row?'保存修改':'确认报名',async fields=>{
       const spec=specsFor(e,fields.classKey).find(s=>s.key===fields.specKey);
-      if(!spec)throw new Error('请选择角色专精。');
+      if(!spec)throw new Error('请选择主天赋。');
+      const altSpecKeys=new FormData(form).getAll('altSpecKeys');
+      // A running server from before this field was added would silently discard it.
+      if(altSpecKeys.length&&!supportsAltSpecs){
+        supportsAltSpecs=(await api('/api/document')).supportsAltSpecs===true;
+        if(!supportsAltSpecs)throw new Error('当前报名服务还不能保存副天赋。请联系管理员更新服务后重试，或取消勾选副天赋后报名。');
+      }
       const ids=tokens();
       if(!editingOther){
         try{localStorage.setItem(tokenKey,JSON.stringify(ids));}
         catch{throw new Error('请允许这个站点保存浏览器数据，以便之后能修改报名。');}
       }
-      const {signup:s}=await api('/api/signups',{method:'POST',body:{...fields,role:spec.role,id:row?.id,eventId:e.id},token:ids[row?.id]});
+      const {signup:s}=await api('/api/signups',{method:'POST',body:{...fields,altSpecKeys,role:spec.role,id:row?.id,eventId:e.id},token:ids[row?.id]});
       if(s.token){
         localStorage.setItem(tokenKey,JSON.stringify({...tokens(),[s.id]:s.token}));
         const {name,classKey,specKey}=s;
-        localStorage.setItem('lastCharacter:'+e.edition,JSON.stringify({name,classKey,specKey}));
+        localStorage.setItem('lastCharacter:'+e.edition,JSON.stringify({name,classKey,specKey,altSpecKeys:s.altSpecKeys||[]}));
       }
-      modal.close();select(e);await refresh();toast(row?'报名已更新':'登记成功，可在「我的报名」中修改');
+      modal.close();select(e);await refresh();
+      toast(row?'报名已更新':'登记成功，可在「我的报名」中修改');
     },row?btn('cancelSignup','取消报名','','danger',`data-id="${esc(row.id)}"`):'');
   const fields=form.elements;
-  function renderSpecs(selected){
+  function renderAlts(selected=[]){
+    const main=fields.specKey?.value;
+    const choices=specsFor(e,fields.classKey.value).filter(s=>s.key!==main);
+    $('#altField').hidden=!main||!choices.length;
+    $('#altSpecs').innerHTML=main?choices.map(s=>`<label class="choice ${s.role}">
+      <input type="checkbox" name="altSpecKeys" value="${s.key}" ${selected.includes(s.key)?'checked':''}>
+      <span><img src="/assets/specs/${s.icon}" alt="">${s.name}<small>${game.roles[s.role].label}</small>${icon('check')}</span></label>`).join(''):'';
+  }
+  function renderSpecs(selected,alts){
     const specs=specsFor(e,fields.classKey.value);
     $('#specs').innerHTML=specs.map(s=>`<label class="choice ${s.role}">
       <input type="radio" name="specKey" value="${s.key}" required ${s.key===selected?'checked':''}>
       <span><img src="/assets/specs/${s.icon}" alt="">${s.name}<small>${game.roles[s.role].label}</small></span></label>`).join('')
       || '<small class="specEmpty">请先选择职业</small>';
+    renderAlts(alts);
   }
   function syncNote(){
     const late=fields.status.value==='late';
@@ -298,9 +333,10 @@ function signup(e,row,preferred){
   }
   form.onchange=ev=>{
     if(ev.target.name==='classKey')renderSpecs();
+    if(ev.target.name==='specKey')renderAlts(new FormData(form).getAll('altSpecKeys'));
     if(ev.target.name==='status')syncNote();
   };
-  renderSpecs(profile.specKey);
+  renderSpecs(profile.specKey,profile.altSpecKeys);
   syncNote();
 }
 function share(e){
@@ -373,7 +409,6 @@ async function action(el){
   const e=current(), d=el.dataset;
   if(d.event)return openEvent(events.find(x=>x.id===d.event));
   if(d.date)return chooseDay(d.date);
-  if(d.signup)return signup(e,e.signups.find(x=>x.id===d.signup));
   if(d.mine){
     const target=events.find(x=>x.id===d.eid);
     await openEvent(target);
@@ -426,7 +461,7 @@ document.addEventListener('click',ev=>{
     ev.preventDefault();
     select(null);render();window.scrollTo(0,0);return;
   }
-  const el=ev.target.closest('button[data-action],button[data-date],[data-event],button[data-signup],button[data-mine]');
+  const el=ev.target.closest('button[data-action],button[data-date],[data-event],button[data-mine]');
   if(!el||el.disabled)return;
   action(el).catch(err=>{
     if(modal.open)modal.querySelector('.error').textContent=err.message;

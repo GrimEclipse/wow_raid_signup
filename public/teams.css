@@ -53,16 +53,13 @@
 button.team-member { cursor: grab; }
 button.team-member:hover { background: #25384b8c; transform: none; }
 .team-member img, .team-class-grid img { width: 30px; height: 30px; border: 1px solid #987f53; border-radius: 4px; }
-.team-member-info { flex: 1; min-width: 0; }
-.team-member-info b, .team-member-info small { display: block; line-height: 1.5; overflow-wrap: anywhere; white-space: normal; }
-.team-member-info b { color: var(--class-color); color: color-mix(in srgb,var(--class-color),white 18%); }
-.team-member-info small { color: var(--team-dim); font-size: 12px; }
+.team-member-info b { display: block; }
 .team-grip {
   width: 9px; height: 15px;
   background: radial-gradient(circle, #8da1b8 1px, transparent 1.5px) 0 0 / 4.5px 5px;
 }
 .team-gap, .team-complete, .team-target { font-size: 12px; margin-top: 12px; line-height: 1.65; }
-.team-gap, .team-member-info .team-late { color: #efbd78; }
+.team-gap { color: #efbd78; }
 .team-target { border: 1px dashed #415a73; color: var(--team-dim); padding: 9px; text-align: center; border-radius: 3px; }
 /* Keep each card opaque, including while its new position is saved. */
 .team-stack { position:relative; min-height:1px; }

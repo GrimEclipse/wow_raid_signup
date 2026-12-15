@@ -36,12 +36,34 @@ function readColumns(board, button) {
   return [...board.querySelectorAll(".team-card")].map(card => {
     const stack = card.querySelector(".team-stack");
     const rows = [...stack.children].filter(row => row !== button);
+    const style = getComputedStyle(stack);
+    const grid = style.display === "grid" && style.gridTemplateColumns !== "none" ? {
+      columns:style.gridTemplateColumns.trim().split(/\s+/).length,
+      gapX:parseFloat(style.columnGap) || 0,
+      gapY:parseFloat(style.rowGap) || 0
+    } : null;
     return {
-      card, stack, rows, id:card.dataset.team,
+      card, stack, rows, grid, id:card.dataset.team,
       name:card.querySelector("h3").textContent,
       heights:rows.map(row => row.getBoundingClientRect().height)
     };
   });
+}
+
+// Equal-sized tiles keep the same cell coordinates when the preview opens.
+// Count the cell under the pointer as the final position, even across rows.
+function gridDestination(col, rect, x, y, height, full) {
+  const {columns, gapX, gapY} = col.grid;
+  const left = x - rect.left, top = y - rect.top;
+  if (top < 0) return full ? null : {col,index:0};
+  if (top >= rect.height) return full ? null : {col,index:col.rows.length};
+  if (full && (left < 0 || left >= rect.width)) return null;
+  const pitch = (rect.width + gapX) / columns;
+  const column = Math.max(0, Math.min(columns-1, Math.floor((left + gapX/2) / pitch)));
+  const row = Math.floor((top + gapY/2) / (height + gapY));
+  const index = row * columns + column;
+  if (full) return col.rows[index] ? {col,index,swap:col.rows[index]} : null;
+  return {col,index:Math.min(index,col.rows.length)};
 }
 
 function lift(board, button, down, {capacity, commit, previewCounts}) {
@@ -66,6 +88,9 @@ function lift(board, button, down, {capacity, commit, previewCounts}) {
   }
 
   board.style.minHeight = board.offsetHeight + "px";
+  // Removing the only tile in the last row must not move the team below
+  // the pointer back and forth when previewing a swap.
+  if (source.grid) source.card.style.minHeight = source.card.getBoundingClientRect().height + "px";
   board.classList.add("team-dragging");
   source.card.classList.add("team-origin");
   animateLayout(board, () => {
@@ -83,8 +108,13 @@ function lift(board, button, down, {capacity, commit, previewCounts}) {
       return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
     });
     if (!col) return null;
-    const local = y - col.stack.getBoundingClientRect().top;
+    const rect = col.stack.getBoundingClientRect();
     const full = col.id !== "reserve" && col.rows.length >= capacity;
+    if (col.grid) {
+      const target = gridDestination(col, rect, x, y, box.height, full);
+      return col === source && target?.index === origin ? null : target;
+    }
+    const local = y - rect.top;
     // Avoid reopening the original space while the pointer leaves that row.
     if (col === source && Math.abs(y+scrollY-down.pageY) < box.height*.42) return null;
     let top = 0;
@@ -178,6 +208,7 @@ function lift(board, button, down, {capacity, commit, previewCounts}) {
       }
     } finally {
       source.card.classList.remove("team-origin");
+      if (source.grid) source.card.style.removeProperty("min-height");
       if (drop) drop.col.card.classList.remove("team-receiving");
       board.style.removeProperty("min-height");
       board.classList.remove("team-dragging","team-settling");
@@ -193,6 +224,7 @@ export function enableTeamDrag(board, config) {
     const button = down.target.closest("button.team-member");
     if (!button || tracking || !down.isPrimary || down.button !== 0 ||
         board.classList.contains("team-settling") || board.closest('[aria-busy="true"]')) return;
+    if (down.pointerType === "touch" && !down.target.closest(".team-grip")) return;
 
     const controller = new AbortController();
     const options = {signal:controller.signal};

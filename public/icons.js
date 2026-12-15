@@ -1,4 +1,6 @@
 const paths = {
+  swap:'<path d="M3 7h17l-4-4M21 17H4l4 4"/>',
+  note:'<path d="M4 3h16v14H9l-5 4zM8 8h8m-8 4h5"/>',
   calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18M7 14h2m3 0h2m3 0h.1M7 17h2m3 0h2"/>',
   user: '<circle cx="12" cy="8" r="4"/><path d="M4 21v-2c0-6 16-6 16 0v2"/>',
   users: '<circle cx="9" cy="8" r="3.5"/><path d="M2 20v-2c0-5 14-5 14 0v2m0-15a3.5 3.5 0 0 1 0 7m2 3q4 .5 4 5"/>',

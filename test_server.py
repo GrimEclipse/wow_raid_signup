@@ -138,6 +138,65 @@ class SignupFlow(unittest.TestCase):
         self.api("admin/events", {"id": event_id, "edition": "classic"},
                  link=self.issue(event_id, "edit"), status=409)
 
+    def test_multiple_alternate_specs_never_change_grouping_role(self):
+        rules = {"requirements": {"perGroup": {"tank": 1, "healer": 1, "dps": 0}}}
+        event_id = self.create(grouping=rules)
+        body = {**self.person, "eventId": event_id, "classKey": "druid", "specKey": "druid-balance",
+                "role": "dps", "altSpecKeys": ["druid-guardian", "druid-restoration", "druid-feral"]}
+        saved = self.api("signups", body, link=self.issue(event_id))["signup"]
+        self.assertEqual(saved["altSpecKeys"], body["altSpecKeys"])
+        self.assertEqual(self.api("document")["events"][0]["signups"][0]["altSpecKeys"], body["altSpecKeys"])
+        editor = self.issue(event_id, "edit")
+        board = self.api("admin/auto-group", {"eventId": event_id}, link=editor)["event"]["grouping"]
+        self.assertEqual(board["groups"][0]["assignments"], [])
+        self.assertEqual(board["unassigned"][0]["role"], "dps")
+        manual = {"eventId": event_id, "groups": [{"id": "g1", "signupIds": [saved["id"]]}]}
+        board = self.api("admin/groups", manual, link=editor)["event"]["grouping"]
+        self.assertEqual(board["groups"][0]["roleCounts"], {"tank": 0, "healer": 0, "dps": 1})
+        self.assertEqual(board["groups"][0]["openSlots"], rules["requirements"]["perGroup"])
+        edit = {**body, "id": saved["id"], "altSpecKeys": ["druid-guardian"]}
+        self.api("signups", edit, link=editor)
+        self.assertEqual(self.api("document")["events"][0]["grouping"], board)
+        self.api("signups", {**edit, "role": "tank"}, link=editor, status=400)
+
+    def test_alternate_specs_must_be_distinct_and_match_edition_and_class(self):
+        event_id = self.create()
+        join = self.issue(event_id)
+        body = {**self.person, "eventId": event_id, "classKey": "rogue", "specKey": "rogue-assassination",
+                "role": "dps"}
+        for bad in (None, {}, "rogue-outlaw", [1], [None], [{}], [["rogue-subtlety"]], ["rogue-combat"],
+                    ["rogue-assassination"], ["rogue-subtlety", "rogue-subtlety"], ["mage-fire"], ["unknown"]):
+            with self.subTest(bad=bad):
+                self.api("signups", {**body, "altSpecKeys": bad}, link=join, status=400)
+        self.assertFalse(self.api("document")["events"][0]["signups"])
+        saved = self.api("signups", {**body, "altSpecKeys": ["rogue-outlaw"]}, link=join)["signup"]
+        switch = {"id": event_id, "edition": "classic"}
+        self.api("admin/events", switch, admin=True, status=409)
+        clear = {**body, "id": saved["id"], "altSpecKeys": []}
+        self.assertEqual(self.api("signups", clear, token=saved["token"])["signup"]["altSpecKeys"], [])
+        self.api("admin/events", switch, admin=True)
+        self.api("signups", {**clear, "altSpecKeys": ["rogue-outlaw"]}, token=saved["token"], status=400)
+        self.api("signups", {**clear, "altSpecKeys": ["rogue-combat"]}, token=saved["token"])
+
+    def test_legacy_alternate_spec_defaults_and_omitted_updates(self):
+        event_id = self.create()
+        body = {**self.person, "eventId": event_id}
+        saved = self.api("signups", body, link=self.issue(event_id))["signup"]
+        self.assertEqual(saved["altSpecKeys"], [])
+        with store._edit(event_id) as event:
+            del event["signups"][0]["altSpecKeys"]
+        self.assertEqual(self.api("document")["events"][0]["signups"][0]["altSpecKeys"], [])
+
+        def edit(**changes):
+            payload = {**body, "id": saved["id"], **changes}
+            return self.api("signups", payload, token=saved["token"])["signup"]["altSpecKeys"]
+
+        alts = ["shaman-elemental", "shaman-enhancement"]
+        self.assertEqual(edit(altSpecKeys=alts), alts)
+        self.assertEqual(edit(note="改备注"), alts)
+        self.assertEqual(edit(specKey="shaman-elemental", role="dps"), ["shaman-enhancement"])
+        self.assertEqual(edit(classKey="druid", specKey="druid-restoration"), [])
+
     def test_browser_loads_the_same_edition_data_as_the_server(self):
         data = self.api("game-data")
         conn = HTTPConnection(*self.http.server_address, timeout=10)

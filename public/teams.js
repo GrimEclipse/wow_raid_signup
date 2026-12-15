@@ -1,7 +1,7 @@
 import {enableTeamDrag} from './team-drag.js';
 import {bindRules,roles,raidType,classNames} from './rules.js';
 
-export function renderTeams(root, event, {canManage, game, api, refresh, toast, esc, icon}) {
+export function renderTeams(root, event, {canManage, game, api, refresh, toast, esc, icon, players}) {
   const {mode, groupCount, requirements, groups: savedGroups, unassigned} = event.grouping;
   const members = new Map(event.signups.map(row => [row.id, row]));
   const eligible = event.signups.filter(row => ["yes", "late"].includes(row.status));
@@ -14,7 +14,7 @@ export function renderTeams(root, event, {canManage, game, api, refresh, toast, 
   const assigned = groups.reduce((sum, team) => sum + team.assignments.length, 0);
   const roleName = key => game.roles[key].label;
   const memberSpec = member => game.editions[event.edition].specs[member.classKey]?.find(spec => spec.key === member.specKey);
-  const badge = entry => `<img src="/assets/specs/${entry.icon}" alt="" title="${esc(entry.name)}" draggable="false">`;
+
   const roleIcon = key => `<span class="team-role team-${key}" title="${roleName(key)}">${icon(key)}${roleName(key)}</span>`;
   const view = document.createElement("div");
   view.className = "team-view";
@@ -22,21 +22,7 @@ export function renderTeams(root, event, {canManage, game, api, refresh, toast, 
 
   function memberRow({signupId}) {
     const member = members.get(signupId);
-    if (!member) return "";
-    const cls = Object.hasOwn(game.classes, member.classKey) ? game.classes[member.classKey] : null;
-    const spec = cls && memberSpec(member);
-    const tag = canManage ? "button" : "div";
-    return `<${tag} class="team-member" data-member="${esc(signupId)}"
-        ${canManage ? 'type="button" draggable="false" aria-description="点击调整队伍，或拖动更改位置"' : ""}>
-      ${cls ? badge(spec || cls) : ""}
-      <span class="team-member-info">
-        <b style="--class-color:${cls?.color || "#c3d2e5"}">${esc(member.name)}</b>
-        <small>${cls?.name || "职业未填"}　${spec?.name || "专精未填"}</small>
-        ${member.status === "late" ? `<small class="team-late">迟到　${esc(member.note)}</small>` : ""}
-      </span>
-      ${roleIcon(member.role)}
-      ${canManage ? '<span class="team-grip" aria-hidden="true"></span>' : ""}
-    </${tag}>`;
+    return member ? players.card(member,{team:true,editable:canManage}) : "";
   }
 
   function teamCard(group, index) {
@@ -86,12 +72,13 @@ export function renderTeams(root, event, {canManage, game, api, refresh, toast, 
     </div>
     <div class="team-supply" aria-label="报名人数和总需求">${availability}</div>
   </div>
-  ${canManage&&eligible.length?`<p class="team-rule">按报名顺序优先配齐前面的团，迟到计入，请假排除。拖动角色可调整位置，拖到满团成员上可互换。也可点名字调整。</p>`:''}
+  ${canManage&&eligible.length?`<p class="team-rule"><span>按报名顺序优先配齐前面的团，迟到计入，请假排除。拖动角色可调整位置，拖到满团成员上可互换。也可点名字调整。</span><span class="tap-hint">点角色查看详情或换团，按住职业图标可拖动。</span></p>`:''}
   ${published || (canManage&&eligible.length)?`<div class="team-board">${groups.map(teamCard).join("")}${canManage||unassigned.length?teamCard(reserve):""}</div>`:
     `<div class="team-empty">${icon("users")}
       <h3>${eligible.length?'等待分团':'暂无可参团成员'}</h3>
       <p class="muted">${canManage?'可先保存每团需求，有人报名后即可一键分团。':'管理员或协作者完成分团后，这里会显示团队名单和候补。'}</p>
     </div>`}`;
+  players.bind(view,'调整队伍',row=>canManage?()=>adjustTeam(row.id):null);
   if(!canManage)return;
 
   let saving = false;
@@ -186,38 +173,34 @@ export function renderTeams(root, event, {canManage, game, api, refresh, toast, 
     return save("/api/admin/groups", payload, dialog ? "分团已更新" : "", dialog, landed);
   }
 
-  view.querySelectorAll("[data-member]").forEach(button => {
-    const id = button.dataset.member;
-    button.onclick = () => {
-      if (button.closest(".team-dragging")) return;
-      const targets = teams.filter(team => team !== teamOf(id));
-      const dialog = showForm("调整队伍", `
-        <p>${esc(members.get(id).name)}　<span class="muted">当前在${esc(teamOf(id).name)}</span></p>
-        <label>转入<select name="team">${targets.map(team =>
-          `<option value="${esc(team.id)}">${esc(team.name)}</option>`).join("")}</select></label>
-        <label>互换成员<select name="other"></select></label>`,
-        '<button type="submit" class="primary">确认调整</button>');
-      const form = dialog.querySelector("form");
-      const targetField = form.elements.namedItem("team");
-      const otherField = form.elements.namedItem("other");
-      targetField.onchange = () => {
-        const target = targets.find(team => team.id === targetField.value);
-        const full = target !== reserve && target.assignments.length >= mode;
-        otherField.required = full;
-        otherField.innerHTML = `<option value="">${full ? "该团已满，请选择互换成员" : "直接移入"}</option>` +
-          target.assignments.map(({signupId}) => {
-            const row = members.get(signupId);
-            const spec = memberSpec(row);
-            return `<option value="${esc(signupId)}">${esc(row.name)}（${spec ? spec.name + " " : ""}${roleName(row.role)}）</option>`;
-          }).join("");
-      };
-      targetField.onchange();
-      form.onsubmit = e => {
-        e.preventDefault();
-        move(id, targetField.value, otherField.value, dialog);
-      };
+  function adjustTeam(id){
+    const targets = teams.filter(team => team !== teamOf(id));
+    const dialog = showForm("调整队伍", `
+      <p>${esc(members.get(id).name)}　<span class="muted">当前在${esc(teamOf(id).name)}</span></p>
+      <label>转入<select name="team">${targets.map(team =>
+        `<option value="${esc(team.id)}">${esc(team.name)}</option>`).join("")}</select></label>
+      <label>互换成员<select name="other"></select></label>`,
+      '<button type="submit" class="primary">确认调整</button>');
+    const form = dialog.querySelector("form");
+    const targetField = form.elements.namedItem("team");
+    const otherField = form.elements.namedItem("other");
+    targetField.onchange = () => {
+      const target = targets.find(team => team.id === targetField.value);
+      const full = target !== reserve && target.assignments.length >= mode;
+      otherField.required = full;
+      otherField.innerHTML = `<option value="">${full ? "该团已满，请选择互换成员" : "直接移入"}</option>` +
+        target.assignments.map(({signupId}) => {
+          const row = members.get(signupId);
+          const spec = memberSpec(row);
+          return `<option value="${esc(signupId)}">${esc(row.name)}（${spec ? spec.name + " " : ""}${roleName(row.role)}）</option>`;
+        }).join("");
     };
-  });
+    targetField.onchange();
+    form.onsubmit = e => {
+      e.preventDefault();
+      move(id, targetField.value, otherField.value, dialog);
+    };
+  }
   const board = view.querySelector(".team-board");
   if (!board) return;
   enableTeamDrag(board, {
