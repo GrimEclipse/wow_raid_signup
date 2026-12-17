@@ -1,0 +1,86 @@
+.blank.expired-invite {
+  padding:clamp(26px,5vh,56px) 16px clamp(32px,6vh,64px);
+  background:radial-gradient(ellipse at 50% 32%,#214d645e,transparent 56%);
+}
+.expired-invite img {
+  display:block;width:clamp(140px,23vh,204px);max-width:62%;height:auto;
+  margin:0 auto 20px;filter:drop-shadow(0 8px 10px #020a1580);
+}
+.expired-invite p {color:#bdcde1;font-size:14px}
+#guildBar,.guild-name,.event-guild,.guild-row,.guild-empty {display:flex;align-items:center}
+#guildBar {
+  padding:12px 18px;margin-bottom:14px;gap:12px 20px;flex-wrap:wrap;
+  background:linear-gradient(110deg,#1b3048,#101d2d 62%);border-color:#50637b;border-top-color:#a48a59;
+}
+.guild-name {flex:1 1 auto;min-width:0;gap:11px;color:#fff0c8;font:700 19px/1.4 var(--serif)}
+.guild-name .icon {width:22px;height:22px;color:#f3c478;fill:#5b452940}
+.guild-name b,.guild-entry b,.event-guild {overflow-wrap:anywhere}
+#guildBar .buttons {gap:10px;margin-left:auto;flex-wrap:wrap}
+#guildBar button {min-height:38px;font-size:14px;padding:7px 16px;white-space:nowrap}
+#guildBar button:not(.primary) {color:#f0f6ff;border-color:#586d87;background:#20334b}
+.event-guild {width:100%;gap:6px;color:var(--gold);font-size:14px}
+.event-guild svg {width:16px;height:16px}
+.publish-event {
+  display:flex;align-items:flex-start;gap:11px;padding:12px;cursor:pointer;
+  border:1px solid #40546a;border-radius:5px;background:#142337;
+}
+.publish-event input {width:18px;height:18px;flex:none;margin:2px 0;accent-color:#edbc68;cursor:pointer}
+.publish-event input:focus-visible {outline:2px solid var(--gold);outline-offset:3px}
+.publish-event b {color:#f0f6ff;font-size:14px}
+.publish-event small {display:block;line-height:1.6;margin-top:3px;color:#b6c6db}
+.publish-event:has(:checked) {background:#302921;border-color:#b28d52}
+.publish-event:has(:checked) b {color:#ffe1a2}
+.publish-event:has(:disabled) {cursor:default;opacity:.72}
+.guild-empty {padding:12px 18px;border-bottom:1px solid var(--line);gap:9px;background:#14263a;color:#bed1e6;font-size:13px}
+.guild-list {display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
+.guild-row,.guild-list>.guild-entry {
+  border:1px solid #364760;border-radius:5px;padding:6px 10px;
+  background:linear-gradient(100deg,#22334a80,#182739);gap:6px;
+}
+.guild-row[data-active] {border-color:#b9955b;background:linear-gradient(100deg,#87602a45,#17273a)}
+#modal .guild-entry {min-width:0;text-align:left;flex:1;justify-content:flex-start;gap:10px;color:#f7dbab;padding:5px 0}
+#modal .guild-list>.guild-entry {min-height:40px;padding-inline:10px}
+.guild-entry>span {min-width:0;display:grid;gap:1px}
+.guild-entry small {font-size:12px}
+.guild-entry .icon:last-child {margin-left:auto;width:16px}
+.guild-row>button:not(.guild-entry) {flex:none;font-size:13px;padding:6px 10px;min-height:34px}
+#modal .guild-row .plain:not(.guild-entry) {min-width:34px}
+#modal input[name=url] {font-size:13px}
+.guild-code {display:grid;gap:5px;justify-items:center;padding:11px 6px;border:1px solid #604e36;border-radius:5px;background:#0c1625;font-size:13px;color:#c9d4e4}
+.guild-code strong {font:600 22px/1.25 Consolas,monospace;color:#ffda90;letter-spacing:.12em;user-select:all;overflow-wrap:anywhere;max-width:100%}
+#modal input[name=code] {font-size:16px}
+#modal select[name=guildId] {min-width:0}
+@media(max-width:700px) {
+  #guildBar {gap:9px;padding:9px 11px;margin-bottom:10px}
+  .guild-name {font-size:16px;gap:6px}
+  .guild-name .icon {width:17px;height:17px}
+  #guildBar .buttons {gap:6px}
+  #guildBar button {gap:4px;padding:6px 10px;font-size:13px;min-height:36px}
+  #guildBar button .icon {width:15px}
+  .event-guild {font-size:13px}
+  .hero #heading:has(.back) {padding:14px 3px}
+  .hero h1 {margin-top:0}
+  .publish-event {padding:9px;gap:9px}
+  .publish-event small {font-size:12px}
+  .guild-row {padding:5px 7px;gap:4px}
+  #modal .guild-entry {gap:6px;font-size:13px}
+  .guild-row>button:not(.guild-entry) {font-size:12px;padding-inline:7px}
+  .guild-empty {padding:9px 10px;font-size:12px}
+}
+@media(max-width:500px) {
+  #guildBar:has(.buttons>button+button) button .icon {display:none}
+  .bar:has([data-action=logout]) nav .icon {display:none}
+  #account:has([data-action=logout]) {gap:3px}
+  #account:has([data-action=logout]) button {padding-inline:5px}
+  #account:has([data-action=logout]) .icon {display:none}
+  #modal .guild-entry .icon:last-child {display:none}
+  #modal:has(#rotate) footer {gap:6px;flex-wrap:wrap}
+}
+@media(max-width:380px) {
+  .bar:has([data-action=logout]) .brand {display:none}
+  #guildBar .buttons svg {display:none}
+  .legend span:nth-child(2):last-child {display:flex}
+}
+@media(max-width:640px) {
+  .bar:has([data-action=logout]) nav [data-action=home]:only-child {display:flex}
+}

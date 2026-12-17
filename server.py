@@ -19,6 +19,8 @@ import raid_signup_store as store
 PUBLIC = store.ROOT / "public"
 COOKIE = "raid_signup_admin"
 SESSION_TTL = 12 * 3600
+BROWSER_COOKIE = "raid_signup_browser"
+BROWSER_TTL = 365 * 24 * 3600
 
 
 def setting(name):
@@ -82,26 +84,34 @@ class Handler(SimpleHTTPRequestHandler):
                 and not any(key.lower().startswith(("forwarded", "x-forwarded-", "x-real-ip",
                                                      "cf-connecting-ip", "via")) for key in self.headers))
 
-    def session_id(self):
+    def cookie_value(self, name):
         cookie = SimpleCookie()
         try:
             cookie.load(self.headers.get("Cookie", ""))
         except CookieError:
             return ""
-        return cookie[COOKIE].value if COOKIE in cookie else ""
+        return cookie[name].value if name in cookie else ""
+
+    def browser_token(self):
+        value = self.cookie_value(BROWSER_COOKIE)
+        return value if re.fullmatch(r"[A-Za-z0-9_-]{43}", value) else secrets.token_urlsafe(32)
 
     def is_admin(self):
         if not self.admin_allowed():
             return False
         with self.server.lock:
-            return self.server.sessions.get(self.session_id(), 0) > time.monotonic()
+            return self.server.sessions.get(self.cookie_value(COOKIE), 0) > time.monotonic()
 
-    def send_json(self, payload, status=200, session=None):
+    def send_json(self, payload, status=200, session=None, browser=None):
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         if session is not None:
             age = SESSION_TTL if session else 0
             self.send_header("Set-Cookie", f"{COOKIE}={session}; HttpOnly; SameSite=Strict; Path=/api; Max-Age={age}")
+        if browser and browser != self.cookie_value(BROWSER_COOKIE):
+            secure = "; Secure" if self.headers.get("X-Forwarded-Proto", "").lower() == "https" else ""
+            self.send_header("Set-Cookie", f"{BROWSER_COOKIE}={browser}; HttpOnly; SameSite=Strict; "
+                                          f"Path=/api; Max-Age={BROWSER_TTL}{secure}")
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
@@ -113,8 +123,11 @@ class Handler(SimpleHTTPRequestHandler):
         if path == "/api/health":
             return self.send_json({"ok": True})
         if path == "/api/document":
-            return self.send_json({**store.load_document(self.headers.get("X-Event-Token", "")),
-                                   "isAdmin": self.is_admin(), "adminLoginAllowed": self.admin_allowed()})
+            admin = self.is_admin()
+            browser = self.browser_token()
+            document = store.load_document(self.headers.get("X-Event-Token", ""), admin=admin, browser=browser)
+            return self.send_json({**document, "isAdmin": admin, "adminLoginAllowed": self.admin_allowed()},
+                                  browser=browser)
         if path == "/api/game-data":
             return self.send_json(store.GAME)
         if path.startswith("/api/"):
@@ -144,7 +157,9 @@ class Handler(SimpleHTTPRequestHandler):
         if origin and urlsplit(origin).netloc.lower() != self.headers.get("Host", "").lower():
             raise store.AuthError("请从本网站内操作。")
         token = self.headers.get("X-Signup-Token", "")
-        access = {"admin": self.is_admin(), "link": self.headers.get("X-Event-Token", "")}
+        # An administrator previewing an invite acts with that invite's scope.
+        link = self.headers.get("X-Event-Token", "")
+        access = {"admin": not link and self.is_admin(), "link": link}
         if self.command == "POST":
             body = self.read_json()
             if path in ("/api/admin/login", "/api/admin/logout") and not self.admin_allowed():
@@ -154,10 +169,19 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.send_json({"isAdmin": True, "ok": True}, session=session)
             if path == "/api/admin/logout":
                 with self.server.lock:
-                    self.server.sessions.pop(self.session_id(), None)
+                    self.server.sessions.pop(self.cookie_value(COOKIE), None)
                 return self.send_json({"isAdmin": False, "ok": True}, session="")
             if path == "/api/signups":
-                return self.send_json(store.upsert_signup(body, token, **access))
+                browser = self.browser_token()
+                return self.send_json(store.upsert_signup(body, token, browser=browser, **access), browser=browser)
+            if path == "/api/admin/guilds":
+                if not access["admin"]:
+                    raise store.AuthError("只有管理员可以创建工会和修改工会名称。")
+                return self.send_json(store.upsert_guild(body))
+            if path == "/api/admin/guild-links":
+                if not access["admin"]:
+                    raise store.AuthError("只有管理员可以获取和重置工会链接。")
+                return self.send_json(store.issue_guild_link(body))
             if path == "/api/admin/links":
                 if not access["admin"]:
                     raise store.AuthError("只有管理员可以生成和重置链接。")
@@ -170,7 +194,8 @@ class Handler(SimpleHTTPRequestHandler):
             signup = re.fullmatch(r"/api/signups/([\w-]+)", path)
             if signup:
                 event_id = parse_qs(url.query).get("eventId", [""])[0]
-                return self.send_json(store.delete_signup(event_id, signup[1], token, **access))
+                return self.send_json(store.delete_signup(event_id, signup[1], token,
+                                                          browser=self.browser_token(), **access))
             event = re.fullmatch(r"/api/admin/events/([\w-]+)", path)
             if event:
                 if not access["admin"]:

@@ -1,4 +1,4 @@
-import {icon} from './icons.js';
+import {icon} from './icons.js?v=7';
 
 let active;
 export function hidePlayer(){

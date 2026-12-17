@@ -10,11 +10,12 @@ from contextlib import closing, contextmanager
 from datetime import date
 from pathlib import Path
 
-from grouping import auto_assign_groups, manual_assign_groups
+from grouping import ROLE_KEYS, auto_assign_groups, manual_assign_groups
 
 ROOT = Path(__file__).resolve().parent
 DB_PATH = ROOT / "data" / "signup.db"
 GAME = json.loads((ROOT / "public" / "game-data.json").read_text(encoding="utf-8-sig"))
+GUILD_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
 
 class AuthError(ValueError):
@@ -101,6 +102,8 @@ def _empty_board():
 def _read_event(raw):
     """Upgrade old JSON when read. Preserve the original roster, rules and links."""
     event = json.loads(raw)
+    # Publishing is always opt-in, including for records predating guild calendars.
+    event["public"] = bool(event.get("guildId")) and event.get("public") is True
     if event["edition"] == "retail" and "difficulty" not in event:
         title = event["title"]
         event["difficulty"] = "mythic" if "史诗" in title else "heroic" if "英雄" in title else "normal"
@@ -130,10 +133,21 @@ def _legacy_events(campaign):
                "signups": signups, "grouping": {**_rules({}, "retail"), **_empty_board()}}
 
 
+@contextmanager
+def _write():
+    with closing(sqlite3.connect(DB_PATH, timeout=10)) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        yield db
+
+
 def initialize():
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
-    with closing(sqlite3.connect(DB_PATH)) as db, db:
-        db.execute("BEGIN IMMEDIATE")
+    with _write() as db:
+        # Existing raids remain unassigned until an administrator chooses a guild.
+        db.execute("""CREATE TABLE IF NOT EXISTS guilds (
+            id TEXT PRIMARY KEY, name TEXT NOT NULL, name_key TEXT NOT NULL UNIQUE,
+            token TEXT NOT NULL UNIQUE
+        )""")
         if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='events'").fetchone():
             return
         db.execute("CREATE TABLE events (id TEXT PRIMARY KEY, body TEXT NOT NULL)")
@@ -158,27 +172,112 @@ def _event(db, event_id):
 
 
 @contextmanager
-def _edit(event_id, *, create=False, signup=False):
-    with closing(sqlite3.connect(DB_PATH, timeout=10)) as db, db:
-        db.execute("BEGIN IMMEDIATE")
-        event = {"id": secrets.token_urlsafe(12), "signups": []} if create else _event(db, event_id)
-        if signup and not event["open"]:
-            raise Conflict("这场活动已关闭报名，无法新增或修改。")
+def _edit(event_id):
+    with _write() as db:
+        event = _event(db, event_id)
         yield event
         _save(db, event)
 
 
-def _public(event):
-    fields = ("id", "date", "startTime", "title", "notes", "open", "edition", "difficulty", "grouping")
-    return {**{key: event.get(key) for key in fields},
-            "signups": [_public_signup(row) for row in event["signups"]]}
+def _browser_hash(event, browser):
+    # Avoid storing a shared browser identifier across unrelated raids.
+    return _digest(f"browser:{event['id']}:{browser}") if browser else ""
 
 
-def _public_signup(row):
+def _same_browser(row, browser_hash):
+    return bool(browser_hash) and secrets.compare_digest(browser_hash, row.get("browserHash", ""))
+
+
+def _event_view(event, *, browser="", summary_only=False):
+    fields = ("id", "guildId", "public", "date", "startTime", "title", "notes", "open", "edition", "difficulty")
+    view = {key: event.get(key) for key in fields}
+    board = event["grouping"]
+    if summary_only:
+        # Group assignments and the bench also contain names and player IDs.
+        rules = {key: board[key] for key in ("mode", "groupCount", "requirements")}
+        summary = dict.fromkeys((*ROLE_KEYS, "late", "leave"), 0)
+        for row in event["signups"]:
+            if row["status"] == "no":
+                summary["leave"] += 1
+            elif row["role"] in ROLE_KEYS:
+                summary[row["role"]] += 1
+                if row["status"] == "late":
+                    summary["late"] += 1
+        return {**view, "grouping": {**rules, **_empty_board()}, "signups": [], "summary": summary}
+    browser_hash = _browser_hash(event, browser)
+    return {**view, "grouping": board,
+            "signups": [_public_signup(row, browser_hash) for row in event["signups"]]}
+
+
+def _public_signup(row, browser_hash=""):
     fields = ("id", "name", "classKey", "specKey", "role", "status", "note")
     public = {key: row.get(key, "") for key in fields}
     public["altSpecKeys"] = row.get("altSpecKeys", [])
+    if _same_browser(row, browser_hash):
+        public["mine"] = True
     return public
+
+
+def _guild(db, guild_id):
+    if not isinstance(guild_id, str) or not guild_id:
+        raise ValueError("请选择工会。")
+    row = db.execute("SELECT name, token FROM guilds WHERE id=?", (guild_id,)).fetchone()
+    if not row:
+        raise NotFound("工会不存在，请刷新后重试。")
+    return row
+
+
+def _linked_guild_id(db, link):
+    if not link or not link.isascii():
+        return None
+    # Typed codes ignore case. Original 43-character invites stay case sensitive.
+    code = link.strip()
+    if len(code) == 10:
+        code = code.upper()
+    elif len(code) != 43:
+        return None
+    row = db.execute("SELECT id FROM guilds WHERE token=?", (code,)).fetchone()
+    return row[0] if row else None
+
+
+def _new_guild_code(db):
+    while True:
+        code = "".join(secrets.choice(GUILD_CODE_ALPHABET) for _ in range(10))
+        if _linked_guild_id(db, code) is None:
+            return code
+
+
+def upsert_guild(payload):
+    name = _text(payload.get("name", ""), 40)
+    if not name:
+        raise ValueError("请填写工会名称。")
+    guild_id = payload.get("id")
+    with _write() as db:
+        if "id" in payload:
+            _guild(db, guild_id)
+        duplicate = db.execute("SELECT id FROM guilds WHERE name_key=?", (name.casefold(),)).fetchone()
+        if duplicate and duplicate[0] != guild_id:
+            raise Conflict("该工会名称已被使用。")
+        if guild_id:
+            db.execute("UPDATE guilds SET name=?, name_key=? WHERE id=?", (name, name.casefold(), guild_id))
+        else:
+            guild_id = secrets.token_urlsafe(12)
+            db.execute("INSERT INTO guilds(id, name, name_key, token) VALUES (?, ?, ?, ?)",
+                       (guild_id, name, name.casefold(), _new_guild_code(db)))
+    return {"guild": {"id": guild_id, "name": name}}
+
+
+def issue_guild_link(payload):
+    guild_id = payload.get("guildId")
+    rotate = payload.get("rotate", False)
+    if not isinstance(rotate, bool):
+        raise ValueError("请指定是否重置工会链接。")
+    with _write() as db:
+        _, token = _guild(db, guild_id)
+        if rotate:
+            token = _new_guild_code(db)
+            db.execute("UPDATE guilds SET token=? WHERE id=?", (token, guild_id))
+    return {"token": token}
 
 
 def issue_link(payload):
@@ -202,18 +301,47 @@ def _permission(event, link):
     return None
 
 
-def load_document(link=""):
+def load_document(link="", *, admin=False, browser=""):
     access = None
     events = []
-    with closing(sqlite3.connect(DB_PATH)) as db:
-        for row in db.execute("SELECT body FROM events ORDER BY rowid"):
-            event = _read_event(row[0])
-            kind = _permission(event, link)
-            if kind:
+    manage = admin and not link
+    home = not admin and not link
+    with closing(sqlite3.connect(DB_PATH)) as db, db:
+        # Check the invite and read the calendar from the same snapshot.
+        db.execute("BEGIN")
+        names = dict(db.execute("SELECT id, name FROM guilds ORDER BY rowid"))
+        guild_id = _linked_guild_id(db, link)
+        visible = set()
+        if guild_id:
+            access = {"kind": "guild", "guildId": guild_id}
+            visible.add(guild_id)
+        for raw, in db.execute("SELECT body FROM events ORDER BY rowid"):
+            event = _read_event(raw)
+            owner = event.get("guildId")
+            if home:
+                if not event["public"] or owner not in names:
+                    continue
+                visible.add(owner)
+            elif guild_id:
+                if owner != guild_id:
+                    continue
+            elif link:
+                kind = _permission(event, link)
+                if not kind:
+                    continue
+                # Legacy signup links only grant a read-only preview of this one raid.
                 access = {"eventId": event["id"], "kind": kind}
-            events.append(_public(event))
+                visible.add(owner)
+                events.append(_event_view(event, browser=browser, summary_only=kind != "edit"))
+                break
+            view = _event_view(event, browser=browser, summary_only=home)
+            if manage and event.get("links", {}).get("signup"):
+                view["hasSignupLink"] = True
+            events.append(view)
+        guilds = [{"id": key, "name": name} for key, name in names.items() if manage or key in visible]
     return {"events": sorted(events, key=lambda event: (event["date"], event["startTime"])),
-            "access": access, "supportsAltSpecs": True}
+            "guilds": guilds, "access": access, "supportsGuilds": True, "supportsAltSpecs": True,
+            "supportsPublicEvents": True}
 
 
 def _valid_spec(edition, cls, spec_key, role):
@@ -245,9 +373,24 @@ def upsert_event(payload, *, admin=False, link=""):
     event_id = payload.get("id")
     if not admin and (not event_id or "open" in payload):
         raise AuthError("只有管理员可以创建活动和开关报名。")
-    with _edit(event_id, create=event_id in (None, "")) as event:
+    if not admin and "guildId" in payload:
+        raise AuthError("只有管理员可以更改活动所属工会。")
+    if not admin and "public" in payload:
+        raise AuthError("只有管理员可以设置活动是否公开。")
+    with _write() as db:
+        event = ({"id": secrets.token_urlsafe(12), "signups": []}
+                 if event_id in (None, "") else _event(db, event_id))
         if not admin and _permission(event, link) != "edit":
             raise AuthError("请使用管理员提供的本场编辑链接。")
+        if "guildId" in payload:
+            if payload["guildId"] is not None:
+                _guild(db, payload["guildId"])
+            event["guildId"] = payload["guildId"]
+        if "public" in payload and not isinstance(payload["public"], bool):
+            raise ValueError("请指定活动是否公开。")
+        if payload.get("public") and not event.get("guildId"):
+            raise ValueError("请先选择所属工会，再公开活动。")
+        event["public"] = bool(event.get("guildId")) and payload.get("public", event.get("public", False))
         day = _text(payload.get("date", event.get("date", "")), 10)
         try:
             date.fromisoformat(day)
@@ -288,7 +431,8 @@ def upsert_event(payload, *, admin=False, link=""):
                 _retain_assignments(event, prior)
         event.update(date=day, startTime=start, title=title, edition=edition, open=opened,
                      notes=_text(payload.get("notes", event.get("notes", "")), 500))
-    return {"event": _public(event)}
+        _save(db, event)
+    return {"event": _event_view(event)}
 
 
 def delete_event(event_id):
@@ -298,18 +442,19 @@ def delete_event(event_id):
     return {"ok": True}
 
 
-def _editable(event, signup_id, token, manager):
+def _editable(event, signup_id, token, manager, browser_hash):
     row = next((s for s in event["signups"] if s["id"] == signup_id), None)
     if not row:
         raise NotFound("报名记录已不存在。")
-    if not manager and (not token or not secrets.compare_digest(_digest(token), row["tokenHash"])):
-        raise AuthError("请使用原报名浏览器编辑自己的记录。")
+    if not manager and not _same_browser(row, browser_hash):
+        if not token or not secrets.compare_digest(_digest(token), row["tokenHash"]):
+            raise AuthError("请使用原报名浏览器编辑自己的记录。")
     return row
 
 
 def _board_args(event):
     board = event["grouping"]
-    return {"signups": _public(event)["signups"], "group_count": board["groupCount"],
+    return {"signups": [_public_signup(row) for row in event["signups"]], "group_count": board["groupCount"],
             "requirement": board["requirements"]}
 
 
@@ -348,13 +493,30 @@ def _refresh_board(event):
         _apply_manual(event, board["groups"], strict=False)
 
 
-def upsert_signup(payload, token="", *, admin=False, link=""):
-    with _edit(payload.get("eventId"), signup=True) as event:
+@contextmanager
+def _edit_roster(event_id, admin, link):
+    """Check current guild access and write the roster within a single transaction."""
+    with _write() as db:
+        event = _event(db, event_id)
+        manager = admin or _permission(event, link) == "edit"
+        if not manager and (not event.get("guildId") or event["guildId"] != _linked_guild_id(db, link)):
+            raise AuthError("请通过所属工会的邀请链接或邀请码进入后操作报名。")
+        if not event["open"]:
+            raise Conflict("这场活动已关闭报名，无法新增、修改或取消。")
+        yield event, manager
+        _refresh_board(event)
+        _save(db, event)
+
+
+def upsert_signup(payload, token="", *, admin=False, link="", browser=""):
+    with _edit_roster(payload.get("eventId"), admin, link) as (event, manager):
         signup_id = payload.get("id")
-        access = _permission(event, link)
-        if not signup_id and not admin and not access:
-            raise AuthError("请使用管理员提供的本场报名链接。")
-        row = _editable(event, signup_id, token, admin or access == "edit") if signup_id else None
+        browser_hash = _browser_hash(event, browser)
+        row = None
+        if signup_id:
+            row = _editable(event, signup_id, token, manager, browser_hash)
+        elif not admin and any(_same_browser(s, browser_hash) for s in event["signups"]):
+            raise Conflict("这个浏览器已报名本场活动，请直接修改已有报名。")
         name = _text(payload.get("name", ""), 40)
         if not name:
             raise ValueError("请填写角色名。")
@@ -378,21 +540,22 @@ def upsert_signup(payload, token="", *, admin=False, link=""):
         if row is None:
             token = secrets.token_urlsafe(24)
             row = {"id": secrets.token_urlsafe(12), "tokenHash": _digest(token)}
+            if browser_hash and not admin:
+                row["browserHash"] = browser_hash
             event["signups"].append(row)
         row.update(name=name, classKey=cls, specKey=spec, altSpecKeys=alternates,
                    role=role, status=status, note=note)
-        _refresh_board(event)
     result = _public_signup(row)
-    if token and secrets.compare_digest(_digest(token), row["tokenHash"]):
+    # A roster entry made on another player's behalf is not the admin's personal signup.
+    if not admin and token and secrets.compare_digest(_digest(token), row["tokenHash"]):
         result["token"] = token
     return {"signup": result}
 
 
-def delete_signup(event_id, signup_id, token, *, admin=False, link=""):
-    with _edit(event_id, signup=True) as event:
-        manager = admin or _permission(event, link) == "edit"
-        event["signups"].remove(_editable(event, signup_id, token, manager))
-        _refresh_board(event)
+def delete_signup(event_id, signup_id, token, *, admin=False, link="", browser=""):
+    with _edit_roster(event_id, admin, link) as (event, manager):
+        row = _editable(event, signup_id, token, manager, _browser_hash(event, browser))
+        event["signups"].remove(row)
     return {"ok": True}
 
 
@@ -411,4 +574,4 @@ def update_groups(payload, *, automatic, admin=False, link=""):
             if not isinstance(reserve_ids, list):
                 raise ValueError("请提交有效的候补名单。")
             _apply_manual(event, payload["groups"], reserve_ids=reserve_ids)
-    return {"event": _public(event)}
+    return {"event": _event_view(event)}

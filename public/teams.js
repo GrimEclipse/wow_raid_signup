@@ -1,5 +1,5 @@
-import {enableTeamDrag} from './team-drag.js';
-import {bindRules,roles,raidType,classNames} from './rules.js';
+import {enableTeamDrag} from './team-drag.js?v=7';
+import {bindRules,roles,raidType,classNames} from './rules.js?v=7';
 
 export function renderTeams(root, event, {canManage, game, api, refresh, toast, esc, icon, players}) {
   const {mode, groupCount, requirements, groups: savedGroups, unassigned} = event.grouping;

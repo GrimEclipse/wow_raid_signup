@@ -1,6 +1,7 @@
 """Integration checks using a temporary database and ephemeral loopback port."""
 import concurrent.futures
 import json
+import re
 import tempfile
 import threading
 import unittest
@@ -26,6 +27,7 @@ class SignupFlow(unittest.TestCase):
         self.addCleanup(self.http.server_close)
         self.addCleanup(self.http.shutdown)
         self.cookie = ""
+        self.guild_id = None
         self.event = {"date": "2026-12-15", "title": "黑翼之巢", "startTime": "20:00"}
         self.person = {"name": "星光", "role": "healer", "classKey": "shaman",
                        "specKey": "shaman-restoration", "status": "yes"}
@@ -59,7 +61,14 @@ class SignupFlow(unittest.TestCase):
 
     def create(self, **fields):
         self.api("admin/login", {"secret": "local-test"})
-        return self.api("admin/events", {**self.event, **fields}, admin=True)["event"]["id"]
+        if self.guild_id is None:
+            self.guild_id = self.api("admin/guilds", {"name": "测试工会"}, admin=True)["guild"]["id"]
+            self.member_link = self.api("admin/guild-links", {"guildId": self.guild_id}, admin=True)["token"]
+        event = {**self.event, "guildId": self.guild_id, **fields}
+        return self.api("admin/events", event, admin=True)["event"]["id"]
+
+    def member_events(self):
+        return self.api("document", link=self.member_link)["events"]
 
     def issue(self, event_id, kind="signup", rotate=False):
         return self.api("admin/links", {"eventId": event_id, "kind": kind, "rotate": rotate},
@@ -100,10 +109,15 @@ class SignupFlow(unittest.TestCase):
             self.api("admin/links", {"eventId": first, "kind": "edit"}, link=link, status=403)
         self.api("admin/events", {"id": first, "title": "测试"}, link=signup_link, status=403)
         self.api("admin/auto-group", {"eventId": first}, link=signup_link, status=403)
-        created = self.api("signups", body, link=signup_link)["signup"]
+        legacy = self.api("document", link=signup_link)
+        self.assertEqual(legacy["access"], {"kind": "signup", "eventId": first})
+        self.assertEqual([event["id"] for event in legacy["events"]], [first])
+        self.api("signups", body, link=signup_link, status=403)
+        created = self.api("signups", body, link=self.member_link)["signup"]
         patch_signup = {**body, "id": created["id"], "name": "团员新名"}
         self.api("signups", patch_signup, link=signup_link, status=403)
-        self.api("signups", patch_signup, token=created["token"])
+        self.api("signups", patch_signup, token=created["token"], link=signup_link, status=403)
+        self.api("signups", patch_signup, token=created["token"], link=self.member_link)
         for credentials in ({"link": editor}, {"admin": True}):
             changed = self.api("signups", patch_signup, **credentials)
             self.assertNotIn("token", changed["signup"])
@@ -127,12 +141,12 @@ class SignupFlow(unittest.TestCase):
 
     def test_spec_validation_and_edition_change(self):
         event_id = self.create()
-        link = self.issue(event_id)
+        link = self.member_link
         person = {**self.person, "eventId": event_id, "classKey": "druid", "role": "tank"}
         for spec in ("", "shaman-restoration", "druid-balance", "druid-feral"):
             self.api("signups", {**person, "specKey": spec}, link=link, status=400)
         self.api("signups", {**person, "specKey": "druid-guardian"}, link=link)
-        self.assertEqual(self.api("document")["events"][0]["signups"][0]["specKey"], "druid-guardian")
+        self.assertEqual(self.member_events()[0]["signups"][0]["specKey"], "druid-guardian")
         self.api("signups", {**person, "name": "潜行", "role": "dps", "classKey": "rogue",
                              "specKey": "rogue-outlaw"}, link=link)
         self.api("admin/events", {"id": event_id, "edition": "classic"},
@@ -143,9 +157,9 @@ class SignupFlow(unittest.TestCase):
         event_id = self.create(grouping=rules)
         body = {**self.person, "eventId": event_id, "classKey": "druid", "specKey": "druid-balance",
                 "role": "dps", "altSpecKeys": ["druid-guardian", "druid-restoration", "druid-feral"]}
-        saved = self.api("signups", body, link=self.issue(event_id))["signup"]
+        saved = self.api("signups", body, link=self.member_link)["signup"]
         self.assertEqual(saved["altSpecKeys"], body["altSpecKeys"])
-        self.assertEqual(self.api("document")["events"][0]["signups"][0]["altSpecKeys"], body["altSpecKeys"])
+        self.assertEqual(self.member_events()[0]["signups"][0]["altSpecKeys"], body["altSpecKeys"])
         editor = self.issue(event_id, "edit")
         board = self.api("admin/auto-group", {"eventId": event_id}, link=editor)["event"]["grouping"]
         self.assertEqual(board["groups"][0]["assignments"], [])
@@ -156,40 +170,41 @@ class SignupFlow(unittest.TestCase):
         self.assertEqual(board["groups"][0]["openSlots"], rules["requirements"]["perGroup"])
         edit = {**body, "id": saved["id"], "altSpecKeys": ["druid-guardian"]}
         self.api("signups", edit, link=editor)
-        self.assertEqual(self.api("document")["events"][0]["grouping"], board)
+        self.assertEqual(self.member_events()[0]["grouping"], board)
         self.api("signups", {**edit, "role": "tank"}, link=editor, status=400)
 
     def test_alternate_specs_must_be_distinct_and_match_edition_and_class(self):
         event_id = self.create()
-        join = self.issue(event_id)
+        join = self.member_link
         body = {**self.person, "eventId": event_id, "classKey": "rogue", "specKey": "rogue-assassination",
                 "role": "dps"}
         for bad in (None, {}, "rogue-outlaw", [1], [None], [{}], [["rogue-subtlety"]], ["rogue-combat"],
                     ["rogue-assassination"], ["rogue-subtlety", "rogue-subtlety"], ["mage-fire"], ["unknown"]):
             with self.subTest(bad=bad):
                 self.api("signups", {**body, "altSpecKeys": bad}, link=join, status=400)
-        self.assertFalse(self.api("document")["events"][0]["signups"])
+        self.assertFalse(self.member_events()[0]["signups"])
         saved = self.api("signups", {**body, "altSpecKeys": ["rogue-outlaw"]}, link=join)["signup"]
         switch = {"id": event_id, "edition": "classic"}
         self.api("admin/events", switch, admin=True, status=409)
         clear = {**body, "id": saved["id"], "altSpecKeys": []}
-        self.assertEqual(self.api("signups", clear, token=saved["token"])["signup"]["altSpecKeys"], [])
+        owner = {"link": join, "token": saved["token"]}
+        self.assertEqual(self.api("signups", clear, **owner)["signup"]["altSpecKeys"], [])
         self.api("admin/events", switch, admin=True)
-        self.api("signups", {**clear, "altSpecKeys": ["rogue-outlaw"]}, token=saved["token"], status=400)
-        self.api("signups", {**clear, "altSpecKeys": ["rogue-combat"]}, token=saved["token"])
+        self.api("signups", {**clear, "altSpecKeys": ["rogue-outlaw"]}, status=400, **owner)
+        self.api("signups", {**clear, "altSpecKeys": ["rogue-combat"]}, **owner)
 
     def test_legacy_alternate_spec_defaults_and_omitted_updates(self):
         event_id = self.create()
         body = {**self.person, "eventId": event_id}
-        saved = self.api("signups", body, link=self.issue(event_id))["signup"]
+        saved = self.api("signups", body, link=self.member_link)["signup"]
         self.assertEqual(saved["altSpecKeys"], [])
         with store._edit(event_id) as event:
             del event["signups"][0]["altSpecKeys"]
-        self.assertEqual(self.api("document")["events"][0]["signups"][0]["altSpecKeys"], [])
+        self.assertEqual(self.member_events()[0]["signups"][0]["altSpecKeys"], [])
 
         def edit(**changes):
             payload = {**body, "id": saved["id"], **changes}
-            return self.api("signups", payload, token=saved["token"])["signup"]["altSpecKeys"]
+            return self.api("signups", payload, link=self.member_link, token=saved["token"])["signup"]["altSpecKeys"]
 
         alts = ["shaman-elemental", "shaman-enhancement"]
         self.assertEqual(edit(altSpecKeys=alts), alts)
@@ -201,7 +216,7 @@ class SignupFlow(unittest.TestCase):
         data = self.api("game-data")
         conn = HTTPConnection(*self.http.server_address, timeout=10)
         self.addCleanup(conn.close)
-        for path in ("/", "/rules.js", "/teams.css?v=2", "/game-data.json"):
+        for path in ("/", "/rules.js", "/teams.css?v=7", "/game-data.json"):
             conn.request("GET", path)
             response = conn.getresponse()
             self.assertEqual(response.status, 200)
@@ -209,6 +224,32 @@ class SignupFlow(unittest.TestCase):
             raw = response.read()
             if path == "/game-data.json":
                 self.assertEqual(json.loads(raw), data)
+
+    def test_expired_invitation_illustration_is_available(self):
+        conn = HTTPConnection(*self.http.server_address, timeout=10)
+        self.addCleanup(conn.close)
+        conn.request("GET", "/assets/lost-invitation.png")
+        response = conn.getresponse()
+        self.assertEqual(response.status, 200)
+        self.assertEqual(response.getheader("Content-Type"), "image/png")
+        self.assertEqual(response.read()[:8], b"\x89PNG\r\n\x1a\n")
+
+    def test_mobile_styles_and_imported_modules_use_the_same_release(self):
+        # Browser module imports do not inherit the entry script's query string.
+        public = Path(__file__).parent / "public"
+        html = (public / "index.html").read_text(encoding="utf-8")
+        assets = re.findall(r'(?:href|src)="/([^"]+\.(?:js|css)(?:\?[^"]*)?)"', html)
+        for script in public.glob("*.js"):
+            assets.extend(re.findall(r"""from\s+['"]\./([^'"]+\.js(?:\?[^'"]*)?)['"]""",
+                                     script.read_text(encoding="utf-8")))
+        names = {asset.partition("?")[0] for asset in assets}
+        self.assertTrue({"app.js", "teams.js", "players.js", "team-drag.js", "players.css",
+                         "guilds.js", "guilds.css"} <= names)
+        release = {asset.partition("?")[2] for asset in assets}
+        self.assertEqual(len(release), 1, assets)
+        self.assertRegex(release.pop(), r"^v=\d+$")
+        for name in names:
+            self.assertTrue((public / name).is_file(), name)
 
     def test_infinite_classes_apply_to_signups_requirements_and_edition_changes(self):
         editions = self.api("game-data")["editions"]
@@ -247,7 +288,7 @@ class SignupFlow(unittest.TestCase):
         self.assertEqual(board["requirements"]["mandatoryClasses"], ["shaman", choice, choice])
         groups = [{"id": "g1", "signupIds": ids[:1]}]
         self.api("admin/groups", {"eventId": event_id, "groups": groups}, link=editor)
-        board = self.api("document")["events"][0]["grouping"]
+        board = self.member_events()[0]["grouping"]
         self.assertEqual(board["deficits"][0]["missingClasses"], [choice, choice])
         updated = {"requirements": {"mandatoryClasses": [choice]}}
         saved = self.api("admin/events", {"id": event_id, "grouping": updated}, link=editor)
@@ -257,14 +298,14 @@ class SignupFlow(unittest.TestCase):
 
     def test_invalid_choice_requirements_do_not_replace_saved_rules(self):
         event_id = self.create(edition="classic")
-        original = self.api("document")["events"][0]["grouping"]
+        original = self.member_events()[0]["grouping"]
         for invalid in (None, {}, "mage", [None], [{}], [[]], [["mage"]], [["mage", "mage"]],
                         [["mage", 4]], [["hunter", ["mage"]]], [["mage", "other"]],
                         [["shaman", "paladin"]] * 10 + ["mage"]):
             with self.subTest(invalid=invalid):
                 self.api("admin/auto-group", {"eventId": event_id, "requirements": {
                     "mandatoryClasses": invalid}}, admin=True, status=400)
-        self.assertEqual(self.api("document")["events"][0]["grouping"], original)
+        self.assertEqual(self.member_events()[0]["grouping"], original)
 
     def test_admin_auth_calendar_and_deletion(self):
         self.api("admin/events", self.event, status=403)
@@ -278,13 +319,13 @@ class SignupFlow(unittest.TestCase):
         self.api("admin/events", self.event, admin=True, origin="https://other.invalid", status=403)
         self.api("admin/events/" + first, method="DELETE", status=403)
         self.api("admin/events/" + first, method="DELETE", admin=True)
-        self.assertEqual([e["id"] for e in self.api("document")["events"]], [second])
+        self.assertEqual([e["id"] for e in self.api("document", admin=True)["events"]], [second])
         self.api("admin/logout", {}, admin=True)
         self.api("admin/events", self.event, admin=True, status=403)
 
     def test_guest_ownership_late_notes_and_closed_event(self):
         event_id = self.create(edition="classic")
-        link = self.issue(event_id)
+        link = self.member_link
         body = {**self.person, "eventId": event_id, "status": "late"}
         self.api("signups", body, link=link, status=400)
         body["note"] = "约 20:20 到"
@@ -296,25 +337,26 @@ class SignupFlow(unittest.TestCase):
         token = signup["token"]
         delete_path = f"signups/{signup['id']}?eventId={event_id}"
         self.api("signups", body, status=403)
-        self.api(delete_path, method="DELETE", token="wrong", status=403)
-        self.api("signups", body, token=token)
+        self.api("signups", body, link=link, status=403)
+        self.api(delete_path, method="DELETE", link=link, token="wrong", status=403)
+        self.api("signups", body, link=link, token=token)
         self.api("admin/events", {"id": event_id, "open": False}, admin=True)
-        self.api("signups", body, token=token, status=409)
-        self.api("signups", {**self.person, "eventId": event_id}, status=409)
-        self.api(delete_path, method="DELETE", token=token, status=409)
+        self.api("signups", body, link=link, token=token, status=409)
+        self.api("signups", {**self.person, "eventId": event_id}, link=link, status=409)
+        self.api(delete_path, method="DELETE", link=link, token=token, status=409)
         self.api("admin/events", {"id": event_id, "open": True}, admin=True)
-        self.api(delete_path, method="DELETE", token=token)
-        self.assertFalse(self.api("document")["events"][0]["signups"])
+        self.api(delete_path, method="DELETE", link=link, token=token)
+        self.assertFalse(self.member_events()[0]["signups"])
 
     def test_per_event_grouping_and_reconciliation(self):
         first, second = self.create(), self.create()
-        signup = self.api("signups", {**self.person, "eventId": first}, link=self.issue(first))["signup"]
-        self.api("signups", {**self.person, "eventId": second}, link=self.issue(second))
+        signup = self.api("signups", {**self.person, "eventId": first}, link=self.member_link)["signup"]
+        self.api("signups", {**self.person, "eventId": second}, link=self.member_link)
         self.api("admin/auto-group", {"eventId": first}, status=403)
         self.api("admin/auto-group", {"eventId": first, "mode": 20, "groupCount": 2}, admin=True)
         order = [{"id": "g1", "signupIds": []}, {"id": "g2", "signupIds": [signup["id"]]}]
         self.api("admin/groups", {"eventId": first, "groups": order}, admin=True)
-        doc = self.api("document")
+        doc = self.api("document", link=self.member_link)
         self.assertNotIn("token", json.dumps(doc).lower())
         self.assertNotIn(signup["token"], json.dumps(doc))
         board = doc["events"][0]["grouping"]
@@ -322,8 +364,8 @@ class SignupFlow(unittest.TestCase):
         self.assertEqual(board["groups"][1]["openSlots"]["healer"], 3)
         self.assertFalse(doc["events"][1]["grouping"]["groups"])
         self.api("signups", {**self.person, "eventId": first, "id": signup["id"], "status": "no"},
-                 token=signup["token"])
-        board = self.api("document")["events"][0]["grouping"]
+                 link=self.member_link, token=signup["token"])
+        board = self.member_events()[0]["grouping"]
         self.assertFalse(board["groups"][1]["assignments"])
         self.assertEqual(board["groups"][1]["openSlots"]["healer"], 4)
         self.api("admin/groups", {"eventId": first, "groups": order}, admin=True, status=400)
@@ -331,14 +373,14 @@ class SignupFlow(unittest.TestCase):
     def test_manual_bench_order_survives_changes_without_reordering_signups(self):
         event_id = self.create()
         editor = self.issue(event_id, "edit")
-        join = self.issue(event_id)
+        join = self.member_link
         body = {**self.person, "eventId": event_id}
 
         def register(name):
             return self.api("signups", {**body, "name": name}, link=join)["signup"]["id"]
 
         def bench():
-            board = self.api("document")["events"][0]["grouping"]
+            board = self.member_events()[0]["grouping"]
             return [row["signupId"] for row in board["unassigned"]]
 
         a, b, c, d = [register(name) for name in "甲乙丙丁"]
@@ -372,16 +414,16 @@ class SignupFlow(unittest.TestCase):
         ids = [self.api("signups", {**self.person, "eventId": event_id, "name": name, "status": status},
                         link=editor)["signup"]["id"] for name, status in (("甲", "yes"), ("乙", "yes"), ("丙", "no"))]
         a, b, absent = ids
-        original = self.api("document")["events"][0]["grouping"]
+        original = self.member_events()[0]["grouping"]
         for invalid in (None, b, {}, [None], [{}], [""], ["unknown"], [a], [b, b], [absent]):
             with self.subTest(invalid=invalid):
                 self.api("admin/groups", {"eventId": event_id, "groups": [{"id": "g1", "signupIds": [a]}],
                                           "reserveIds": invalid}, link=editor, status=400)
-        self.assertEqual(self.api("document")["events"][0]["grouping"], original)
+        self.assertEqual(self.member_events()[0]["grouping"], original)
 
     def test_difficulty_and_capacity_follow_edition(self):
         event_id = self.create(grouping={"mode": 10})
-        event = self.api("document")["events"][0]
+        event = self.member_events()[0]
         self.assertEqual(event["difficulty"], "normal")
         self.assertEqual(event["grouping"]["mode"], 20)
         self.assertEqual(event["grouping"]["requirements"]["perGroup"],
@@ -409,7 +451,7 @@ class SignupFlow(unittest.TestCase):
 
     def test_editor_uses_saved_rules_after_difficulty_change(self):
         event_id = self.create(difficulty="heroic")
-        join = self.issue(event_id)
+        join = self.member_link
         editor = self.issue(event_id, "edit")
         roles = {"tank": 2, "healer": 3, "dps": 10}
         requirements = {"perGroup": roles, "mandatoryClasses": ["shaman", "mage"]}
@@ -464,7 +506,7 @@ class SignupFlow(unittest.TestCase):
             event_id = self.create(title=title, grouping={"requirements": {"perGroup": per_group}})
             editor = self.issue(event_id, "edit")
             body = {**self.person, "eventId": event_id}
-            member = self.api("signups", body, link=self.issue(event_id))["signup"]
+            member = self.api("signups", body, link=self.member_link)["signup"]
             self.api("admin/auto-group", {"eventId": event_id}, link=editor)
             with store._edit(event_id) as old:
                 del old["difficulty"]
@@ -481,18 +523,19 @@ class SignupFlow(unittest.TestCase):
             saved = self.api("admin/events", {"id": event_id, "title": "更改名称"}, link=editor)["event"]
             self.assertEqual(saved["difficulty"], difficulty)
             self.assertEqual(saved["grouping"], event["grouping"])
-            self.api("signups", {**body, "id": member["id"], "note": "位置已确认"}, token=member["token"])
+            self.api("signups", {**body, "id": member["id"], "note": "位置已确认"},
+                     link=self.member_link, token=member["token"])
 
     def test_simultaneous_signups_are_preserved(self):
         event_id = self.create()
-        link = self.issue(event_id)
+        link = self.member_link
 
         def register(i):
             return self.api("signups", {**self.person, "name": f"队员{i}", "eventId": event_id}, link=link)
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
             list(pool.map(register, range(12)))
-        self.assertEqual(len(self.api("document")["events"][0]["signups"]), 12)
+        self.assertEqual(len(self.member_events()[0]["signups"]), 12)
 
 
 if __name__ == "__main__":

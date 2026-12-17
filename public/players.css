@@ -114,6 +114,10 @@
   .team-target {display:none}
   .team-card:has(.team-stack:empty) .team-target {display:block;text-align:center;border:1px dashed #415a73;padding:8px}
   .members,.team-stack {display:grid;grid-template-columns:repeat(var(--across),minmax(0,1fr));gap:5px}
+  /* A cached pre-card team row includes the full attendance note. */
+  .team-stack > .team-member:not(.player-card) {grid-column:1/-1}
+  .team-member:not(.player-card) .team-member-info {min-width:0;overflow-wrap:anywhere}
+  .team-member:not(.player-card) .team-late {display:block;color:#ffc16c}
   .player-card,.exceptions .player-card,.team-member.team-flying,button.team-member.team-flying:hover {
     display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;
     width:100%;min-width:0;height:66px;min-height:66px;padding:5px 1px 3px;
